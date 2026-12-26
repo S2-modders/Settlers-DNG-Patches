@@ -1,8 +1,17 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.13)
+
+# always cross-compile with MinGW-w64 unless another toolchain is given
+if(NOT CMAKE_TOOLCHAIN_FILE)
+	set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw32.cmake)
+endif()
+
 project(SettlersDNGPatches LANGUAGES CXX)
 
+if(NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE Release)
+endif()
+
 #add_definitions(-DUNICODE -D_UNICODE)
-add_definitions(-DCMAKE_GENERATOR_PLATFORM=Win32)
 
 add_subdirectory(utilities)
 
@@ -12,13 +21,24 @@ add_library(${PROJECT_NAME} SHARED
 	Lobby.cpp
 	MainPatch.cpp
 	MainPatchASM.cpp
+	d3d9.def
 )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE CppUtils)
+# ws2_32: needed by httplib (#pragma comment(lib, ...) is ignored by MinGW)
+target_link_libraries(${PROJECT_NAME} PRIVATE CppUtils ws2_32)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-set_target_properties(${PROJECT_NAME} PROPERTIES
-    LINK_FLAGS "/DEF:${CMAKE_CURRENT_SOURCE_DIR}/d3d9.def"
+target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX)
+
+# the game (and Windows) only guarantees 4-byte stack alignment
+target_compile_options(${PROJECT_NAME} PRIVATE -mincoming-stack-boundary=2)
+
+target_link_options(${PROJECT_NAME} PRIVATE
+	# don't depend on libgcc/libstdc++/libwinpthread DLLs
+	-static -static-libgcc -static-libstdc++
+	# map undecorated .def names to the stdcall-decorated symbols (foo -> _foo@N)
+	-Wl,--enable-stdcall-fixup
+	$<$<CONFIG:Release,MinSizeRel>:-s>
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_20)
@@ -29,6 +49,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib
 
     OUTPUT_NAME "d3d9"
+	PREFIX ""
 	SUFFIX ".dll"
 )
 

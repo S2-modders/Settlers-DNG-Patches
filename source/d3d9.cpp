@@ -14,6 +14,7 @@
 #include "Lobby.h"
 #include "MainPatch.h"
 
+#include <cmath>
 #include <thread>
 
 /*************************
@@ -135,6 +136,7 @@ HRESULT f_IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS *pPresentationParameters
 /*************************
 Exports
 *************************/
+extern "C" {
 INT WINAPI f_D3DPERF_BeginEvent(D3DCOLOR col, LPCWSTR wszName)
 {
     return d3d9.D3DPERF_BeginEvent(col, wszName);
@@ -196,6 +198,8 @@ VOID WINAPI f_PSGPSampleTexture(class D3DFE_PROCESSVERTICES* a, unsigned int b, 
     return d3d9.PSGPSampleTexture(a, b, c, d, e);
 }
 
+} // extern "C"
+
 /*************************
 Testing Ground
 *************************/
@@ -236,7 +240,7 @@ DllMain
 
 static char VkConfigPath[MAX_PATH];
 
-bool WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
+extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
     switch (fdwReason)
     {
     case DLL_PROCESS_ATTACH:
@@ -386,7 +390,7 @@ bool WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
         FreeLibrary(hModule);
         break;
     }
-    return true;
+    return TRUE;
 }
 
 /*************************
@@ -677,17 +681,17 @@ HRESULT f_IDirect3DDevice9::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DM
         if (res != D3D_OK)
             std::cout << "shit!" << std::endl;
 
-        tmat._11 = 1 / std::tanf(2.0f * 0.5f);
+        tmat._11 = 1 / std::tan(2.0f * 0.5f);
 
         std::cout << "11: " << tmat._11 << " 22: " << tmat._22 << std::endl;
 
         return f_pD3DDevice->SetTransform(State, &tmat);
 
         float w = pMatrix->_11;
-        float fov_w = std::atanf(1 / w) * 2;
+        float fov_w = std::atan(1 / w) * 2;
         
         float h = pMatrix->_22;
-        float fov_h = std::atanf(1 / h) * 2;
+        float fov_h = std::atan(1 / h) * 2;
 
         //std::cout << "w: " << fov_w << " h: " << fov_h << std::endl;
 
@@ -696,10 +700,10 @@ HRESULT f_IDirect3DDevice9::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DM
             //D3DMATRIX tmat(*pMatrix);
             //ZeroMemory(&tmat, sizeof(tmat));
 
-            tmat._11 = 1 / std::tanf(1.91f * 0.5f);
+            tmat._11 = 1 / std::tan(1.91f * 0.5f);
 
-            float tt = std::atanf(1 / tmat._11) * 2;
-            float vv = std::atanf(1 / tmat._22) * 2;
+            float tt = std::atan(1 / tmat._11) * 2;
+            float vv = std::atan(1 / tmat._22) * 2;
 
             std::cout << "w: " << fov_w << " -> " << tt
                 << " ||  h: " << fov_h << " -> " << vv << std::endl;
@@ -710,11 +714,11 @@ HRESULT f_IDirect3DDevice9::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DM
         if (fov_w > 1.0f) {
             //D3DMATRIX tmat(*pMatrix);
 
-            //tmat._11 = 1 / std::tanf(1.91f * 0.5f);
+            //tmat._11 = 1 / std::tan(1.91f * 0.5f);
             tmat._11 = tmat._22 / (16 / 9);
 
-            float tt = std::atanf(1 / tmat._11) * 2;
-            float vv = std::atanf(1 / tmat._22) * 2;
+            float tt = std::atan(1 / tmat._11) * 2;
+            float vv = std::atan(1 / tmat._22) * 2;
 
             std::cout << "w: " << fov_w << " -> " << tt
                 << " ||  h: " << fov_h << " -> " << vv << std::endl;

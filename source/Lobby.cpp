@@ -147,10 +147,14 @@ bool requestNetworkBridge(unsigned int& hostPort, const char* serverIP, int apiP
 
 
 std::string hostIP; // public IP of this client
-unsigned int hostPort = 0;
 
-DWORD jmpBackAddr;
-DWORD portStrAddr = (DWORD)getMatchmakingAddress() + 0xA7EC;
+extern "C" {
+    unsigned int hostPort = 0;
+    DWORD jmpBackAddr;
+    DWORD portStrAddr = (DWORD)getMatchmakingAddress() + 0xA7EC;
+
+    void createNetBridge();
+}
 
 void createNetBridge() {
     logger.debug("CreateGameServerPayload triggered");
@@ -183,18 +187,19 @@ void createNetBridge() {
     }
 #endif
 }
-void __declspec(naked) jumperFunction() {
-    __asm {
-        pushad
-        call [createNetBridge]
-        popad
-
-        //mov edx, [eax+0x2C]
-        mov edx, [hostPort]
-        push edx
-        push [portStrAddr]
-        jmp [jmpBackAddr]
-    }
+__attribute__((naked)) void jumperFunction() {
+    asm(
+        ".intel_syntax noprefix\n"
+        "pushad\n"
+        "call _createNetBridge\n"
+        "popad\n"
+        //"mov edx, [eax + 0x2C]\n"
+        "mov edx, [_hostPort]\n"
+        "push edx\n"
+        "push dword ptr [_portStrAddr]\n"
+        "jmp dword ptr [_jmpBackAddr]\n"
+        ".att_syntax prefix\n"
+    );
 }
 
 LobbyPatch::LobbyPatch(PatchSettings* settings) {
@@ -232,7 +237,7 @@ void LobbyPatch::hookCreateGameServerPayload() {
     logger.debug("Installing hook for ServerPayload");
 
     DWORD* hookAddr = calcModuleAddress(getMatchmakingAddress(), CreateGamePayloadPortHook);
-    functionInjectorReturn(hookAddr, jumperFunction, jmpBackAddr, 9);
+    functionInjectorReturn(hookAddr, (void*)jumperFunction, jmpBackAddr, 9);
 }
 
 

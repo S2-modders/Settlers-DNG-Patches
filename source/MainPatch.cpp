@@ -7,6 +7,7 @@
 
 #include "pch.h"
 
+#include <algorithm>
 #include <chrono>
 
 #include <Logger.h>
@@ -137,11 +138,11 @@ int MainPatch::calcMaxFramerate(int maxFrameRate, bool vSync) {
     // game is limited to 200 fps and causes issues above
     // we need to calculate a forced fps limiter to prevent issues
     int rr = getDesktopRefreshRate();
-    int newrr = min(maxFrameRate, 200);
+    int newrr = std::min(maxFrameRate, 200);
 
     // detection failed if rr = 0
     if (rr == 0)
-        return max(0, newrr);
+        return std::max(0, newrr);
 
     // if user specified fps limit, then we use that
     // unless it is higher than the refresh rate
@@ -153,7 +154,7 @@ int MainPatch::calcMaxFramerate(int maxFrameRate, bool vSync) {
     if (rr > 200)
         return rr / 2;
     else
-        return max(vSync ? rr - 1 : rr, 60); // do not go lower than 60fps
+        return std::max(vSync ? rr - 1 : rr, 60); // do not go lower than 60fps
 
 }
 

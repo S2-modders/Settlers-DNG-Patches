@@ -28,12 +28,17 @@ namespace DecryptPatch {
         int bufferSize;
     };
     
-    DWORD FilenamePtr = 0;
-    DWORD FilebufferPtr = 0;
-    DWORD FilebufferSizePtr = 0;
-    DWORD ret3;
-    
-    static bool IsEncrypted = false;
+    extern "C" {
+        DWORD FilenamePtr = 0;
+        DWORD FilebufferPtr = 0;
+        DWORD FilebufferSizePtr = 0;
+        DWORD ret3;
+        DWORD ret4;
+        bool IsEncrypted = false;
+
+        void lolol2();
+        void storeDecryptedData();
+    }
     
     void lolol2() {
         Stringbla* ptr = (Stringbla*)FilenamePtr;
@@ -68,47 +73,39 @@ namespace DecryptPatch {
 #endif
     }
     
-    void _declspec(naked) nakedFileLoadTest() {
-        __asm {
-            push eax
-            
-            mov eax, [esp + 0x28 + 0x4]
-            mov [FilenamePtr], eax
-    
-            mov eax, [esp + 0x28 + 0x4 + 0x4]
-            mov [FilebufferPtr], eax
-    
-            mov eax, [esp + 0x28 + 0x4 + 0x4 + 0x4]
-            mov [FilebufferSizePtr], eax
-    
-            pop eax
-    
-            push ebx
-            push ebp
-            push esi
-            mov [esp+0x2C], eax
-    
-            pushad
-            call [lolol2]
-            popad
-        }
-    
-        if (IsEncrypted) {
-            __asm {
-                jmp [ret3]
-            }
-        }
-        else {
+    __attribute__((naked)) void nakedFileLoadTest() {
+        asm(
+            ".intel_syntax noprefix\n"
+            "push eax\n"
+            "mov eax, [esp + 0x28 + 0x4]\n"
+            "mov [_FilenamePtr], eax\n"
+            "mov eax, [esp + 0x28 + 0x4 + 0x4]\n"
+            "mov [_FilebufferPtr], eax\n"
+            "mov eax, [esp + 0x28 + 0x4 + 0x4 + 0x4]\n"
+            "mov [_FilebufferSizePtr], eax\n"
+            "pop eax\n"
+
+            "push ebx\n"
+            "push ebp\n"
+            "push esi\n"
+            "mov [esp + 0x2C], eax\n"
+
+            "pushad\n"
+            "call _lolol2\n"
+            "popad\n"
+
+            "cmp byte ptr [_IsEncrypted], 0\n"
+            "je 1f\n"
+            "jmp dword ptr [_ret3]\n"
+            "1:\n"
             // cleanup and RET
-            __asm {
-                pop esi
-                pop ebp
-                pop ebx
-    
-                add esp, 0x24
-                ret
-            }
-        }
+            "pop esi\n"
+            "pop ebp\n"
+            "pop ebx\n"
+            "add esp, 0x24\n"
+            "ret\n"
+            ".att_syntax prefix\n"
+        );
     }
     
     void storeDecryptedData() {
@@ -138,34 +135,31 @@ namespace DecryptPatch {
         delete[] newFilename;
     }
     
-    DWORD ret4;
-    void _declspec(naked) storeEncryptedData() {
-        __asm {
-            push edx
-            push ecx
-    
-            mov edx, [esp+0x10+0x8]
-            mov [FilebufferSizePtr], edx
-    
-            mov ecx, [esp+0x14+0x8]
-            mov [FilebufferPtr], ecx
-    
-            pop ecx
-            pop edx
-    
-            pushad
-            call [storeDecryptedData]
-            popad
-    
-            mov esi, [esp + 0x3C]
-            mov eax, [esi]
-    
-            jmp [ret4]
-        }
+    __attribute__((naked)) void storeEncryptedData() {
+        asm(
+            ".intel_syntax noprefix\n"
+            "push edx\n"
+            "push ecx\n"
+            "mov edx, [esp + 0x10 + 0x8]\n"
+            "mov [_FilebufferSizePtr], edx\n"
+            "mov ecx, [esp + 0x14 + 0x8]\n"
+            "mov [_FilebufferPtr], ecx\n"
+            "pop ecx\n"
+            "pop edx\n"
+
+            "pushad\n"
+            "call _storeDecryptedData\n"
+            "popad\n"
+
+            "mov esi, [esp + 0x3C]\n"
+            "mov eax, [esi]\n"
+            "jmp dword ptr [_ret4]\n"
+            ".att_syntax prefix\n"
+        );
     }
 
     bool injectFileLoad(DWORD* fileloadFktAddr) {
-        bool res = functionInjectorReturn(fileloadFktAddr, nakedFileLoadTest, ret3, 7);
+        bool res = functionInjectorReturn(fileloadFktAddr, (void*)nakedFileLoadTest, ret3, 7);
     
         if (res) {
             logger.info("Data decrypt function inject");
@@ -175,7 +169,7 @@ namespace DecryptPatch {
     }
     
     bool injectFileStore(DWORD* fileloadEndFktAddr) {
-        bool res = functionInjectorReturn(fileloadEndFktAddr, storeEncryptedData, ret4, 6);
+        bool res = functionInjectorReturn(fileloadEndFktAddr, (void*)storeEncryptedData, ret4, 6);
     
         if (res) {
             logger.info("Data decrypt store function inject");
@@ -187,34 +181,40 @@ namespace DecryptPatch {
 
 namespace FogPatch {
 
-    float fogStart = 1000;
-    DWORD ret1;
-    void _declspec(naked) jumperFogPatch1() {
-        __asm {
-            fld dword ptr [fogStart]
-            fstp dword ptr [esi+0x6C]
-            
-            fstp st(0)
-            fld st(0)
-            jmp [ret1]
-        }
+    extern "C" {
+        float fogStart = 1000;
+        float fogEnd = 1000;
+        DWORD ret1;
+        DWORD ret2;
     }
-    float fogEnd = 1000;
-    DWORD ret2;
-    void _declspec(naked) jumperFogPatch2() {
-        __asm {
-            fld dword ptr [fogEnd]
-            fstp dword ptr [esi+0x70]
-    
-            fstp st(0)
-            fmul dword ptr [eax+0x40]
-            jmp[ret2]
-        }
+
+    __attribute__((naked)) void jumperFogPatch1() {
+        asm(
+            ".intel_syntax noprefix\n"
+            "fld dword ptr [_fogStart]\n"
+            "fstp dword ptr [esi + 0x6C]\n"
+            "fstp st(0)\n"
+            "fld st(0)\n"
+            "jmp dword ptr [_ret1]\n"
+            ".att_syntax prefix\n"
+        );
+    }
+
+    __attribute__((naked)) void jumperFogPatch2() {
+        asm(
+            ".intel_syntax noprefix\n"
+            "fld dword ptr [_fogEnd]\n"
+            "fstp dword ptr [esi + 0x70]\n"
+            "fstp st(0)\n"
+            "fmul dword ptr [eax + 0x40]\n"
+            "jmp dword ptr [_ret2]\n"
+            ".att_syntax prefix\n"
+        );
     }
 
     bool injectJumperFog(DWORD* fogStart, DWORD* fogEnd) {
-        bool res1 = functionInjectorReturn(fogStart, jumperFogPatch1, ret1, 5);
-        bool res2 = functionInjectorReturn(fogEnd, jumperFogPatch2, ret2, 6);
+        bool res1 = functionInjectorReturn(fogStart, (void*)jumperFogPatch1, ret1, 5);
+        bool res2 = functionInjectorReturn(fogEnd, (void*)jumperFogPatch2, ret2, 6);
 
         return res1 && res2;
     }
