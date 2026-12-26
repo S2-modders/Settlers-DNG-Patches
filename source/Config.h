@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include <windows.h>
+
 #include <SimpleIni.h>
 
 const int startupDelay = 4000; // in ms

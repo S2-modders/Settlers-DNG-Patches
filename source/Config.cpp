@@ -4,10 +4,12 @@
  * This source code is licensed under GPL-v3
  */
 
-#include "pch.h"
+#include <fstream>
+#include <sstream>
 
 #include <Helper.h>
 #include "Config.h"
+
 
 GameSettings::GameSettings(CSimpleIniA& ini) {
     bHardwareCursor = !ini.GetBoolValue("Game", "CursorFix");

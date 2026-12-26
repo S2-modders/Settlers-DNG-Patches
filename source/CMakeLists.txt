@@ -7,6 +7,9 @@ endif()
 
 project(SettlersDNGPatches LANGUAGES CXX)
 
+# compile_commands.json for IntelliSense / clangd
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 if(NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -28,7 +31,7 @@ add_library(${PROJECT_NAME} SHARED
 target_link_libraries(${PROJECT_NAME} PRIVATE CppUtils ws2_32)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX)
+target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # the game (and Windows) only guarantees 4-byte stack alignment
 target_compile_options(${PROJECT_NAME} PRIVATE -mincoming-stack-boundary=2)

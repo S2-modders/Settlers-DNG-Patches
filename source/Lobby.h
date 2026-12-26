@@ -6,6 +6,10 @@
  */
 #pragma once
 
+#include <windows.h>
+
+#include "Config.h"
+
 extern PROCESS_INFORMATION bridgeProcessInfo;
 
 DWORD WINAPI LobbyPatchThread(LPVOID param);

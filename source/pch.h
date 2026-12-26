@@ -1,9 +1,15 @@
 #pragma once
 
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
 #include <sstream>
-#include <iostream>
 #include <fstream>
+#include <iostream>
+
 #include <thread>
+
+#include <string>
+#include <cstring>
+#include <cmath>
+
+#include <Logger.h>

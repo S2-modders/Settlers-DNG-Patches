@@ -4,6 +4,9 @@
  * This source code is licensed under GPL-v3
  */
 
+#include <cmath>
+#include <iostream>
+
 #include <Helper.h>
 #include <Logger.h>
 #include <SimpleIni.h>
@@ -14,8 +17,6 @@
 #include "Lobby.h"
 #include "MainPatch.h"
 
-#include <cmath>
-#include <thread>
 
 /*************************
 Edit Values

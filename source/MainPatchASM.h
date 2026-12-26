@@ -1,6 +1,6 @@
 #pragma once
 
-#include "pch.h"
+#include <windows.h>
 
 namespace DecryptPatch {
     bool injectFileLoad(DWORD* fileloadFktAddr);

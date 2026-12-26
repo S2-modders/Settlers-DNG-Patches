@@ -5,6 +5,9 @@
  *
  */
 
+#include <cstring>
+#include <fstream>
+
 #include <Logger.h>
 #include <Helper.h>
 

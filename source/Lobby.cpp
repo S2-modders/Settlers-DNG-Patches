@@ -5,10 +5,11 @@
  *
  */ 
 
-#include "pch.h"
-
 // this is here correctly, DO NOT TOUCH
 #include <httplib.h>
+
+#include <sstream>
+#include <string>
 
 #include <Helper.h>
 #include <Logger.h>
