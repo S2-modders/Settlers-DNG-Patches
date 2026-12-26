@@ -20,15 +20,10 @@ type CredsPayload struct {
 	Password string
 }
 
-var running = false
+var assignedPort = 0
 
 //export CreateBridge
 func CreateBridge(ip *C.char, apiPort, pubPort, gamePort C.int) C.int {
-	if running {
-		fmt.Println("bridge connection already running")
-		return 0
-	}
-
 	lobbyAddr := net.JoinHostPort(C.GoString(ip), strconv.Itoa(int(apiPort)))
 
 	creds, err := getCreds(lobbyAddr)
@@ -37,9 +32,16 @@ func CreateBridge(ip *C.char, apiPort, pubPort, gamePort C.int) C.int {
 		return 1
 	}
 
+	if assignedPort > 0 {
+		fmt.Println("bridge port already requested")
+		creds.Port = assignedPort
+	}
+
 	bridgeAddr := net.JoinHostPort(C.GoString(ip), strconv.Itoa(creds.Port))
 	ret := initBridge(
 		bridgeAddr, creds.Username, creds.Password, int(pubPort), int(gamePort))
+
+	assignedPort = creds.Port
 	return C.int(ret)
 }
 
@@ -59,7 +61,6 @@ func getCreds(addr string) (*CredsPayload, error) {
 	}
 
 	//fmt.Println("creds", data)
-
 	return data, nil
 }
 
@@ -86,7 +87,6 @@ func initBridge(serverAddr, username, password string, remoteport, localport int
 		fmt.Println(err)
 		return 1
 	}
-	running = true
 
 	go runBridge(conn, listener, localport)
 	return 0
@@ -97,7 +97,8 @@ func runBridge(conn *ssh.Client, listener net.Listener, localport int) {
 		listener.Close()
 		conn.Close()
 		fmt.Println("listener and connection closed")
-		running = false
+		
+		assignedPort = 0
 	}()
 
 	for {
