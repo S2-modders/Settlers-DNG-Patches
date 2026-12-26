@@ -183,7 +183,6 @@ int MainPatch::run() {
     logger.info() << "Game init in " << time << "ms" << std::endl;
 
     patchLobbyFilter();
-    //patchFogDisable(); # FIXME causes crash, something is fucked up
 
     for (;; Sleep(1000)) {
         worldObj = (float*)tracePointer(&patchData.worldObject);
@@ -352,15 +351,6 @@ void MainPatch::patchLobbyFilter() {
     writeBytes(filter1, &zero, 1);
     writeBytes(filter2, &zero, 1);
 #endif
-}
-
-void MainPatch::patchFogDisable() {
-    logger.debug("fog patch");
-
-    DWORD* fogStart = calcAddress(0x13CECA);
-    DWORD* fogEnd = calcAddress(0x13CEDD);
-
-    FogPatch::injectJumperFog(fogStart, fogEnd);
 }
 
 void MainPatch::doDebug() {

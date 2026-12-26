@@ -52,6 +52,7 @@ struct GameSettings {
 struct CameraData {
     bool bEnabled;
     bool bWideView;
+    bool bDisableFog;
     float fZoomIncrement;
     int customZoom;
     char VkConfigPath[MAX_PATH];
