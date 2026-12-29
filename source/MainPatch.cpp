@@ -10,7 +10,6 @@
 #include <cstring>
 #include <iostream>
 #include <sstream>
-#include <thread>
 
 #include <Logger.h>
 
@@ -219,13 +218,6 @@ int MainPatch::calcMaxFramerate(int maxFrameRate, bool vSync) {
 }
 
 int MainPatch::run() {
-    // delete temporary VK config file after a few seconds
-    std::thread rmThread([](char* VkPath, int sleep = 1e4) {
-        Sleep(sleep);
-        remove(VkPath);
-        }, settings->cameraData->VkConfigPath);
-    rmThread.detach();
-
     logger.info("Waiting for application init...");
     waitGameLoad();
 

@@ -4,6 +4,7 @@
  * This source code is licensed under GPL-v3
  */
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -12,6 +13,7 @@
 #include <SimpleIni.h>
 
 #include "f_d3d9.h"
+#include "FrameLimiter.h"
 
 #include "Config.h"
 #include "Lobby.h"
@@ -22,67 +24,22 @@
 Edit Values
 *************************/
 
-bool bFPSLimit, bForceWindowedMode;
-float fFPSLimit;
+bool bForceWindowedMode;
+
+static FrameLimiter frameLimiter;
+static bool bForceVSync = true;
+
+// 0 = disabled
+static int iForceMSAA = 0;
+static int iForceAnisotropy = 0;
+
+namespace DX9_Logger {
+    Logging::Logger logger("DX9");
+}
 
 HRESULT f_IDirect3DDevice9::Present(CONST RECT *pSourceRect, CONST RECT *pDestRect, HWND hDestWindowOverride, CONST RGNDATA *pDirtyRegion)
 {
-    if (bFPSLimit)
-    {
-        static LARGE_INTEGER PerformanceCount1;
-        static LARGE_INTEGER PerformanceCount2;
-        static bool bOnce1 = false;
-        static double targetFrameTime = 1000.0 / fFPSLimit;
-        static double t = 0.0;
-        static DWORD i = 0;
-
-        if (!bOnce1)
-        {
-            bOnce1 = true;
-            QueryPerformanceCounter(&PerformanceCount1);
-            PerformanceCount1.QuadPart = PerformanceCount1.QuadPart >> i;
-        }
-
-        while (true)
-        {
-            QueryPerformanceCounter(&PerformanceCount2);
-            if (t == 0.0)
-            {
-                LARGE_INTEGER PerformanceCount3;
-                static bool bOnce2 = false;
-
-                if (!bOnce2)
-                {
-                    bOnce2 = true;
-                    QueryPerformanceFrequency(&PerformanceCount3);
-                    i = 0;
-                    t = 1000.0 / (double)PerformanceCount3.QuadPart;
-                    auto v = t * 2147483648.0;
-                    if (60000.0 > v)
-                    {
-                        while (true)
-                        {
-                            ++i;
-                            v *= 2.0;
-                            t *= 2.0;
-                            if (60000.0 <= v)
-                                break;
-                        }
-                    }
-                }
-                SleepEx(0, 1);
-                break;
-            }
-
-            if (((double)((PerformanceCount2.QuadPart >> i) - PerformanceCount1.QuadPart) * t) >= targetFrameTime)
-                break;
-
-            SleepEx(0, 1);
-        }
-        QueryPerformanceCounter(&PerformanceCount2);
-        PerformanceCount1.QuadPart = PerformanceCount2.QuadPart >> i;
-        //return f_pD3DDevice->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
-    }
+    frameLimiter.wait();
     return f_pD3DDevice->Present(pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
 }
 
@@ -103,33 +60,149 @@ void ForceWindowed(D3DPRESENT_PARAMETERS *pPresentationParameters)
     SetWindowPos(pPresentationParameters->hDeviceWindow, HWND_NOTOPMOST, left, top, pPresentationParameters->BackBufferWidth, pPresentationParameters->BackBufferHeight, SWP_SHOWWINDOW);
 }
 
+// VSync is set on the swapchain, so it works the same with every D3D9 implementation
+static void applyForcedVSync(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE devType, D3DPRESENT_PARAMETERS& pp)
+{
+    UINT interval = bForceVSync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
+
+    D3DCAPS9 caps;
+    if (SUCCEEDED(d3d->GetDeviceCaps(adapter, devType, &caps)) && !(caps.PresentationIntervals & interval))
+        return;
+
+    pp.PresentationInterval = interval;
+}
+
+/*
+ * Forced MSAA
+ *
+ * The swapchain (and the automatic depth buffer) get created multisampled. The game works on
+ * a copy of its presentation parameters, so it never sees the forced values.
+ */
+static bool applyForcedMSAA(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE devType, D3DPRESENT_PARAMETERS& pp)
+{
+    using DX9_Logger::logger;
+
+    // respect MSAA if the game asks for it on its own
+    if (iForceMSAA < 2 || pp.MultiSampleType != D3DMULTISAMPLE_NONE)
+        return false;
+
+    // windowed mode allows D3DFMT_UNKNOWN (= desktop format), the MSAA check needs the real one
+    D3DFORMAT bbFormat = pp.BackBufferFormat;
+    if (bbFormat == D3DFMT_UNKNOWN) {
+        D3DDISPLAYMODE mode;
+        bbFormat = SUCCEEDED(d3d->GetAdapterDisplayMode(adapter, &mode)) ? mode.Format : D3DFMT_X8R8G8B8;
+    }
+
+    // fall back to the next lower sample count the GPU supports
+    for (int samples = 16; samples >= 2; samples /= 2) {
+        if (samples > iForceMSAA)
+            continue;
+
+        auto type = (D3DMULTISAMPLE_TYPE)samples;
+
+        if (FAILED(d3d->CheckDeviceMultiSampleType(adapter, devType, bbFormat, pp.Windowed, type, nullptr)))
+            continue;
+        if (pp.EnableAutoDepthStencil
+            && FAILED(d3d->CheckDeviceMultiSampleType(adapter, devType, pp.AutoDepthStencilFormat, pp.Windowed, type, nullptr)))
+            continue;
+
+        pp.MultiSampleType = type;
+        pp.MultiSampleQuality = 0;
+        // both are requirements of D3D9 for a multisampled swapchain
+        pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+        pp.Flags &= ~D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+
+        logger.info() << "Forcing " << samples << "x MSAA" << std::endl;
+        return true;
+    }
+
+    logger.warn() << iForceMSAA << "x MSAA not supported by the GPU" << std::endl;
+    return false;
+}
+
+// hand the values the runtime filled in (e.g. size of a windowed swapchain) back to the game
+static void copyBackPresentParameters(D3DPRESENT_PARAMETERS* game, const D3DPRESENT_PARAMETERS& used)
+{
+    game->BackBufferWidth = used.BackBufferWidth;
+    game->BackBufferHeight = used.BackBufferHeight;
+    game->BackBufferFormat = used.BackBufferFormat;
+    game->BackBufferCount = used.BackBufferCount;
+}
+
 HRESULT f_iD3D9::CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, HWND hFocusWindow, DWORD BehaviorFlags, D3DPRESENT_PARAMETERS *pPresentationParameters, IDirect3DDevice9 **ppReturnedDeviceInterface)
 {
-    LPDIRECT3DDEVICE9 *temp = ppReturnedDeviceInterface;
-
-    *temp = new f_IDirect3DDevice9(*ppReturnedDeviceInterface, &ppReturnedDeviceInterface);
-    *ppReturnedDeviceInterface = *temp;
+    if (!pPresentationParameters || !ppReturnedDeviceInterface)
+        return f_pD3D->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppReturnedDeviceInterface);
 
     if (bForceWindowedMode)
         ForceWindowed(pPresentationParameters);
 
-    HRESULT hr = f_pD3D->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, pPresentationParameters, ppReturnedDeviceInterface);
+    D3DPRESENT_PARAMETERS pp = *pPresentationParameters;
+    applyForcedVSync(f_pD3D, Adapter, DeviceType, pp);
+    bool bMSAA = applyForcedMSAA(f_pD3D, Adapter, DeviceType, pp);
 
-    // NOTE: initialize your custom D3D components here
+    IDirect3DDevice9* device = nullptr;
+    HRESULT hr = f_pD3D->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, &pp, &device);
 
+    if (FAILED(hr) && bMSAA) {
+        DX9_Logger::logger.warn("CreateDevice with forced MSAA failed, retrying without");
+        pp = *pPresentationParameters;
+        applyForcedVSync(f_pD3D, Adapter, DeviceType, pp);
+        hr = f_pD3D->CreateDevice(Adapter, DeviceType, hFocusWindow, BehaviorFlags, &pp, &device);
+    }
+
+    copyBackPresentParameters(pPresentationParameters, pp);
+
+    if (FAILED(hr)) {
+        *ppReturnedDeviceInterface = nullptr;
+        return hr;
+    }
+
+    bMSAA = pp.MultiSampleType != pPresentationParameters->MultiSampleType;
+    *ppReturnedDeviceInterface = new f_IDirect3DDevice9(device, bMSAA);
     return hr;
 }
 
 HRESULT f_IDirect3DDevice9::Reset(D3DPRESENT_PARAMETERS *pPresentationParameters)
 {
+    if (!pPresentationParameters)
+        return f_pD3DDevice->Reset(pPresentationParameters);
+
     if (bForceWindowedMode)
         ForceWindowed(pPresentationParameters);
 
-    // NOTE: call onLostDevice for custom D3D components here.
+    D3DPRESENT_PARAMETERS pp = *pPresentationParameters;
+    bool bMSAA = false;
 
-    HRESULT hr = f_pD3DDevice->Reset(pPresentationParameters);
+    D3DDEVICE_CREATION_PARAMETERS cp;
+    IDirect3D9* d3d = nullptr;
+    if (SUCCEEDED(f_pD3DDevice->GetCreationParameters(&cp)) && SUCCEEDED(f_pD3DDevice->GetDirect3D(&d3d))) {
+        applyForcedVSync(d3d, cp.AdapterOrdinal, cp.DeviceType, pp);
+        bMSAA = applyForcedMSAA(d3d, cp.AdapterOrdinal, cp.DeviceType, pp);
+    }
 
-    // NOTE: call onResetDevice for custom D3D components here.
+    D3DPRESENT_PARAMETERS ppNoMSAA = *pPresentationParameters;
+    if (d3d) {
+        applyForcedVSync(d3d, cp.AdapterOrdinal, cp.DeviceType, ppNoMSAA);
+        d3d->Release();
+    }
+
+    // the depth twin lives in the default pool, it must be gone before a reset
+    releaseDepthTracking();
+
+    HRESULT hr = f_pD3DDevice->Reset(&pp);
+
+    // a lost device is expected to fail, the game will simply retry
+    if (FAILED(hr) && hr != D3DERR_DEVICELOST && bMSAA) {
+        DX9_Logger::logger.warn("Reset with forced MSAA failed, retrying without");
+        pp = ppNoMSAA;
+        hr = f_pD3DDevice->Reset(&pp);
+    }
+
+    copyBackPresentParameters(pPresentationParameters, pp);
+
+    if (SUCCEEDED(hr) && pp.MultiSampleType != pPresentationParameters->MultiSampleType)
+        initDepthTracking();
 
     return hr;
 }
@@ -239,8 +312,6 @@ DllMain
 *************************/
 
 
-static char VkConfigPath[MAX_PATH];
-
 extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserved) {
     switch (fdwReason)
     {
@@ -292,7 +363,8 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
         int refreshRate = getDesktopRefreshRate();
         gameSettings->fpsLimit = MainPatch::calcMaxFramerate(gameSettings->fpsLimit, gameSettings->bVSync);
 
-        logger.debug() << "Detected refresh rate: " << refreshRate << "Hz | "
+        logger.debug() 
+            << "Detected refresh rate: " << refreshRate << "Hz | "
             << "Enforced fps limit: " << gameSettings->fpsLimit << "fps"
             << std::endl;
 
@@ -320,15 +392,8 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
         char path[MAX_PATH];
 
         if (!isWine() && gameSettings->bVulkan) {
-            getGameDirectory(baseModule, path, MAX_PATH, "\\bin\\__config_cache", 1);
-            memcpy_s(cameraData->VkConfigPath, MAX_PATH, path, MAX_PATH);
-            memcpy_s(VkConfigPath, MAX_PATH, path, MAX_PATH);
-            //logger.debug() << "Vk config cache location: " << VkConfigPath << std::endl;
-
             logger.info() << "Using shipped DX9: ";
             getGameDirectory(baseModule, path, MAX_PATH, "\\bin\\d3d9vk.dll", 1);
-
-            bFPSLimit = false;
         }
         else {
             // use d3d9 provided by the system
@@ -336,27 +401,20 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
 
             GetSystemDirectoryA(path, MAX_PATH);
             strcat_s(path, "\\d3d9.dll");
-
-            if (gameSettings->fpsLimit > 0) {
-                bFPSLimit = true;
-                fFPSLimit = (float)gameSettings->fpsLimit;
-            }
-            else
-                bFPSLimit = false;
         }
 
         logger.naked(path);
 
-#if 0
-        if (gameSettings->bVulkan || isWine()) {
-            if (!gameSettings->bDebugMode)
-                SetEnvironmentVariableA("DXVK_LOG_LEVEL", "none");
-            SetEnvironmentVariableA("DXVK_CONFIG_FILE", cameraData->VkConfigPath);
+        frameLimiter.setLimit(gameSettings->fpsLimit);
+        bForceVSync = gameSettings->bVSync;
+        logger.debug() << "VSync: " << (bForceVSync ? "on" : "off") << std::endl;
 
-            logger.debug("Writing Vk config cache");
-            gameSettings->writeDXconfig(cameraData->VkConfigPath);
-        }
-#endif
+        iForceMSAA = gameSettings->MSAA;
+        iForceAnisotropy = gameSettings->Anisotropy;
+        logger.debug() 
+            << "Requested MSAA: " << iForceMSAA << "x | "
+            << "Anisotropic filtering: " << iForceAnisotropy << "x" 
+            << std::endl;
 
         CreateThread(0, 0, MainPatchThread, settings, 0, 0);
 
@@ -387,8 +445,6 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
             TerminateProcess(hProcess, 0);
             CloseHandle(hProcess);
         }
-
-        remove(VkConfigPath);
 
         FreeLibrary(hModule);
         break;
@@ -529,15 +585,90 @@ HRESULT f_iD3D9::CheckDeviceFormatConversion(THIS_ UINT Adapter, D3DDEVTYPE Devi
 /*************************
 Bare Device Callbacks
 *************************/
-f_IDirect3DDevice9::f_IDirect3DDevice9(LPDIRECT3DDEVICE9 pDevice, LPDIRECT3DDEVICE9 **ppDevice)
+f_IDirect3DDevice9::f_IDirect3DDevice9(LPDIRECT3DDEVICE9 pDevice, bool bForcedMSAA)
 {
     f_pD3DDevice = pDevice;
-    *ppDevice = &f_pD3DDevice;
+    initAnisotropy();
+
+    if (bForcedMSAA)
+        initDepthTracking();
+}
+
+void f_IDirect3DDevice9::initDepthTracking()
+{
+    IDirect3DSurface9* depth = nullptr;
+    if (FAILED(f_pD3DDevice->GetDepthStencilSurface(&depth)) || !depth)
+        return; // no automatic depth buffer
+
+    D3DSURFACE_DESC desc;
+    if (SUCCEEDED(depth->GetDesc(&desc)) && desc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+        pAutoDepth = depth;
+        pRequestedDepth = depth;
+        bRT0Multisampled = true;
+        bTwinBound = false;
+    }
+
+    depth->Release();
+}
+
+void f_IDirect3DDevice9::releaseDepthTracking()
+{
+    if (pDepthTwin) {
+        pDepthTwin->Release();
+        pDepthTwin = nullptr;
+    }
+
+    pAutoDepth = nullptr;
+    pRequestedDepth = nullptr;
+    bRT0Multisampled = true;
+    bTwinBound = false;
+}
+
+bool f_IDirect3DDevice9::ensureDepthTwin()
+{
+    if (pDepthTwin)
+        return true;
+
+    D3DSURFACE_DESC desc;
+    if (FAILED(pAutoDepth->GetDesc(&desc))
+        || FAILED(f_pD3DDevice->CreateDepthStencilSurface(desc.Width, desc.Height, desc.Format,
+            D3DMULTISAMPLE_NONE, 0, FALSE, &pDepthTwin, nullptr))) {
+        pDepthTwin = nullptr;
+        return false;
+    }
+
+    DX9_Logger::logger.debug() << "Created non-MSAA depth buffer " << desc.Width << "x" << desc.Height
+        << " for render to texture" << std::endl;
+    return true;
+}
+
+void f_IDirect3DDevice9::initAnisotropy()
+{
+    using DX9_Logger::logger;
+
+    if (iForceAnisotropy < 2)
+        return;
+
+    D3DCAPS9 caps;
+    if (FAILED(f_pD3DDevice->GetDeviceCaps(&caps)))
+        return;
+
+    bAnisoMin = (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) != 0;
+    bAnisoMag = (caps.TextureFilterCaps & D3DPTFILTERCAPS_MAGFANISOTROPIC) != 0;
+
+    if (!bAnisoMin || caps.MaxAnisotropy < 2) {
+        logger.warn("Anisotropic filtering not supported by the GPU");
+        bAnisoMin = bAnisoMag = false;
+        return;
+    }
+
+    maxAnisotropy = std::min((DWORD)iForceAnisotropy, caps.MaxAnisotropy);
+    logger.info() << "Forcing " << maxAnisotropy << "x anisotropic filtering" << std::endl;
 }
 
 ULONG f_IDirect3DDevice9::AddRef()
 {
-    return f_pD3DDevice->AddRef();
+    return f_pD3DDevice->AddRef() - internalRefs();
 }
 
 HRESULT f_IDirect3DDevice9::QueryInterface(REFIID riid, LPVOID *ppvObj)
@@ -552,10 +683,19 @@ HRESULT f_IDirect3DDevice9::QueryInterface(REFIID riid, LPVOID *ppvObj)
 ULONG f_IDirect3DDevice9::Release()
 {
     ULONG count = f_pD3DDevice->Release();
+
+    // only our own depth twin is left holding the device
+    if (pDepthTwin && count == internalRefs()) {
+        pDepthTwin->Release();
+        pDepthTwin = nullptr;
+        count = 0;
+    }
+
     if (count == 0) {
         delete(this);
+        return 0;
     }
-    return (count);
+    return count - internalRefs();
 }
 
 void f_IDirect3DDevice9::SetCursorPosition(int X, int Y, DWORD Flags)
@@ -665,7 +805,25 @@ HRESULT f_IDirect3DDevice9::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value
 
 HRESULT f_IDirect3DDevice9::SetRenderTarget(THIS_ DWORD RenderTargetIndex, IDirect3DSurface9* pRenderTarget)
 {
-    return f_pD3DDevice->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+    HRESULT hr = f_pD3DDevice->SetRenderTarget(RenderTargetIndex, pRenderTarget);
+
+    if (!pAutoDepth || RenderTargetIndex != 0 || !pRenderTarget || FAILED(hr))
+        return hr;
+
+    D3DSURFACE_DESC desc;
+    bRT0Multisampled = SUCCEEDED(pRenderTarget->GetDesc(&desc)) && desc.MultiSampleType != D3DMULTISAMPLE_NONE;
+
+    // swap between the multisampled depth buffer and its twin, if the game uses the automatic one
+    if (pRequestedDepth == pAutoDepth) {
+        bool useTwin = !bRT0Multisampled && ensureDepthTwin();
+
+        if (useTwin != bTwinBound) {
+            f_pD3DDevice->SetDepthStencilSurface(useTwin ? pDepthTwin : pAutoDepth);
+            bTwinBound = useTwin;
+        }
+    }
+
+    return hr;
 }
 
 HRESULT f_IDirect3DDevice9::SetTransform(D3DTRANSFORMSTATETYPE State, CONST D3DMATRIX *pMatrix)
@@ -928,6 +1086,13 @@ HRESULT f_IDirect3DDevice9::GetBackBuffer(THIS_ UINT iSwapChain, UINT iBackBuffe
 
 HRESULT f_IDirect3DDevice9::GetDepthStencilSurface(IDirect3DSurface9 **ppZStencilSurface)
 {
+    // the twin stays hidden, the game gets back what it has set
+    if (bTwinBound && ppZStencilSurface) {
+        pAutoDepth->AddRef();
+        *ppZStencilSurface = pAutoDepth;
+        return D3D_OK;
+    }
+
     return f_pD3DDevice->GetDepthStencilSurface(ppZStencilSurface);
 }
 
@@ -1148,53 +1313,40 @@ HRESULT f_IDirect3DDevice9::GetSamplerState(THIS_ DWORD Sampler, D3DSAMPLERSTATE
 
 HRESULT f_IDirect3DDevice9::SetSamplerState(THIS_ DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD Value)
 {
-    const int maxAnisotropy = 16;
+    // only the pixel shader samplers, vertex texture samplers cannot filter anisotropically
+    if (maxAnisotropy > 0 && Sampler < D3DDMAPSAMPLER) {
+        switch (Type) {
+        case D3DSAMP_MAXANISOTROPY:
+            Value = maxAnisotropy;
+            break;
 
-    if (Type == D3DSAMP_MAXANISOTROPY)
-        return f_pD3DDevice->SetSamplerState(Sampler, Type, maxAnisotropy);
-    else
-        return f_pD3DDevice->SetSamplerState(Sampler, Type, Value);
+        // bilinear / trilinear sampling gets upgraded, point sampling is left untouched
+        case D3DSAMP_MINFILTER:
+        case D3DSAMP_MAGFILTER:
+            if (Value == D3DTEXF_LINEAR && (Type == D3DSAMP_MINFILTER ? bAnisoMin : bAnisoMag)) {
+                Value = D3DTEXF_ANISOTROPIC;
+                // the default of 1 would make it plain linear filtering
+                f_pD3DDevice->SetSamplerState(Sampler, D3DSAMP_MAXANISOTROPY, maxAnisotropy);
+            }
+            break;
 
-    /*
-    if (Type == D3DSAMP_MAXANISOTROPY) {
-        return f_pD3DDevice->SetSamplerState(Sampler, Type, maxAnisotropy);
-
-    } else if (Value == D3DTEXF_LINEAR) {
-        f_pD3DDevice->SetSamplerState(Sampler, D3DSAMP_MAXANISOTROPY, maxAnisotropy);
-
-        return f_pD3DDevice->SetSamplerState(Sampler, Type, D3DTEXF_ANISOTROPIC);
+        default:
+            break;
+        }
     }
 
     return f_pD3DDevice->SetSamplerState(Sampler, Type, Value);
-    */
-    /*
-    // Setup Anisotropy Filtering
-    if (isoTropyFlag && (Type == D3DSAMP_MAXANISOTROPY || ((Type == D3DSAMP_MINFILTER || Type == D3DSAMP_MAGFILTER) && Value == D3DTEXF_LINEAR))) {
-        isoTropyFlag = false;
-        f_pD3DDevice->SetSamplerState(Sampler, D3DSAMP_MAXANISOTROPY, maxAnisotropy);
-    }
-
-    // Enable Anisotropic Filtering
-    if (Type == D3DSAMP_MAXANISOTROPY) {
-        if (f_pD3DDevice->SetSamplerState(Sampler, D3DSAMP_MAXANISOTROPY, maxAnisotropy) == D3D_OK) {
-            return D3D_OK;
-        }
-    } else if ((Type == D3DSAMP_MINFILTER || Type == D3DSAMP_MAGFILTER) && Value == D3DTEXF_LINEAR) {
-        if (f_pD3DDevice->SetSamplerState(Sampler, D3DSAMP_MAXANISOTROPY, maxAnisotropy) == D3D_OK
-            && f_pD3DDevice->SetSamplerState(Sampler, Type, D3DTEXF_ANISOTROPIC) == D3D_OK) {
-            return D3D_OK;
-        }
-    }
-    
-
-    if (Type == D3DSAMP_MAXANISOTROPY || ((Type == D3DSAMP_MINFILTER || Type == D3DSAMP_MAGFILTER) && Value == D3DTEXF_LINEAR)) {
-    }
-    */
 }
 
 HRESULT f_IDirect3DDevice9::SetDepthStencilSurface(THIS_ IDirect3DSurface9* pNewZStencil)
 {
-    return f_pD3DDevice->SetDepthStencilSurface(pNewZStencil);
+    if (!pAutoDepth)
+        return f_pD3DDevice->SetDepthStencilSurface(pNewZStencil);
+
+    pRequestedDepth = pNewZStencil;
+    bTwinBound = pNewZStencil == pAutoDepth && !bRT0Multisampled && ensureDepthTwin();
+
+    return f_pD3DDevice->SetDepthStencilSurface(bTwinBound ? pDepthTwin : pNewZStencil);
 }
 
 HRESULT f_IDirect3DDevice9::CreateOffscreenPlainSurface(THIS_ UINT Width, UINT Height, D3DFORMAT Format, D3DPOOL Pool, IDirect3DSurface9** ppSurface, HANDLE* pSharedHandle)
@@ -1219,6 +1371,24 @@ HRESULT f_IDirect3DDevice9::GetFrontBufferData(THIS_ UINT iSwapChain, IDirect3DS
 
 HRESULT f_IDirect3DDevice9::GetRenderTargetData(THIS_ IDirect3DSurface9* pRenderTarget, IDirect3DSurface9* pDestSurface)
 {
+    // multisampled surfaces (e.g. the backbuffer with forced MSAA) cannot be read back directly,
+    // they have to be resolved into a regular render target first (needed for screenshots)
+    D3DSURFACE_DESC desc;
+    if (pRenderTarget && SUCCEEDED(pRenderTarget->GetDesc(&desc)) && desc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+        IDirect3DSurface9* resolved = nullptr;
+
+        HRESULT hr = f_pD3DDevice->CreateRenderTarget(desc.Width, desc.Height, desc.Format, D3DMULTISAMPLE_NONE, 0, FALSE, &resolved, nullptr);
+        if (SUCCEEDED(hr))
+            hr = f_pD3DDevice->StretchRect(pRenderTarget, nullptr, resolved, nullptr, D3DTEXF_NONE);
+        if (SUCCEEDED(hr))
+            hr = f_pD3DDevice->GetRenderTargetData(resolved, pDestSurface);
+
+        if (resolved)
+            resolved->Release();
+
+        return hr;
+    }
+
     return f_pD3DDevice->GetRenderTargetData(pRenderTarget, pDestSurface);
 }
 

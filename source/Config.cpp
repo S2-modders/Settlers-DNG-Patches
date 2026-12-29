@@ -4,7 +4,6 @@
  * This source code is licensed under GPL-v3
  */
 
-#include <fstream>
 #include <sstream>
 
 #include <Helper.h>
@@ -76,10 +75,8 @@ void GameSettings::writeEngineConfig(char* path) {
     ini.SetLongValue("Engine", "refreshRate", 0); // this setting causes more problems than it solves
     ini.SetLongValue("Engine", "useMeshCache", 1);
 
-    if (bVulkan)
-        ini.SetLongValue("Engine", "vsync", 0);
-    else
-        ini.SetLongValue("Engine", "vsync", bVSync ? 1 : 0);
+    // also enforced on the swapchain by the DX9 wrapper
+    ini.SetLongValue("Engine", "vsync", bVSync ? 1 : 0);
 
     remove(path);
     ini.SaveFile(path);
@@ -109,17 +106,6 @@ void LobbySettings::writeNetworkConfig(char* path) {
 
     remove(path);
     ini.SaveFile(path);
-}
-
-void GameSettings::writeDXconfig(char* path) {
-    std::ofstream ofstr(path, std::ios::trunc);
-
-    ofstr << "d3d9.maxFrameRate = " << fpsLimit << std::endl;
-    ofstr << "d3d9.forceSwapchainMSAA = " << MSAA << std::endl;
-    ofstr << "d3d9.samplerAnisotropy = " << Anisotropy << std::endl;
-    ofstr << "d3d9.presentInterval = " << (bVSync ? 1 : 0) << std::endl;
-
-    ofstr.close();
 }
 
 GameVersion getGameVersion(char* exePath) {

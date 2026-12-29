@@ -87,9 +87,29 @@ private:
     LPDIRECT3DDEVICE9 f_pD3DDevice;
     //ID3DXFont *pFont;
 
+    // forced anisotropic filtering, resolved against the device caps (0 = disabled)
+    DWORD maxAnisotropy = 0;
+    bool bAnisoMin = false;
+    bool bAnisoMag = false;
+
+    void initAnisotropy();
+
+    // With forced MSAA the automatic depth buffer is multisampled, but the game also renders into
+    // (non multisampled) textures while it is still bound. D3D9 does not allow that combination,
+    // so a non multisampled twin of the depth buffer gets bound in its place for those passes.
+    IDirect3DSurface9* pAutoDepth = nullptr;      // owned by the device, no reference held
+    IDirect3DSurface9* pDepthTwin = nullptr;      // reference held, keeps the device alive as well
+    IDirect3DSurface9* pRequestedDepth = nullptr; // what the game has bound, only compared against
+    bool bRT0Multisampled = true;
+    bool bTwinBound = false;
+
+    void initDepthTracking();
+    void releaseDepthTracking();
+    bool ensureDepthTwin();
+    ULONG internalRefs() const { return pDepthTwin ? 1 : 0; }
+
 public:
-    f_IDirect3DDevice9(LPDIRECT3DDEVICE9 pDevice, LPDIRECT3DDEVICE9 **ppDevice);
-    f_IDirect3DDevice9() { f_pD3DDevice = NULL; }
+    f_IDirect3DDevice9(LPDIRECT3DDEVICE9 pDevice, bool bForcedMSAA);
 
     /*** IUnknown methods ***/
     STDMETHOD(QueryInterface)(THIS_ REFIID riid, void** ppvObj) override;

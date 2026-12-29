@@ -46,7 +46,6 @@ struct GameSettings {
 
     GameSettings(CSimpleIniA& ini);
     void writeEngineConfig(char* path);
-    void writeDXconfig(char* path);
 };
 
 struct CameraData {
@@ -56,7 +55,6 @@ struct CameraData {
     float fFogDistanceScale;
     float fZoomIncrement;
     int customZoom;
-    char VkConfigPath[MAX_PATH];
 
     CameraData(CSimpleIniA& ini);
 };

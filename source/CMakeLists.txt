@@ -27,8 +27,8 @@ add_library(${PROJECT_NAME} SHARED
 	d3d9.def
 )
 
-# ws2_32: needed by httplib (#pragma comment(lib, ...) is ignored by MinGW)
-target_link_libraries(${PROJECT_NAME} PRIVATE CppUtils ws2_32)
+# ws2_32: needed by httplib, winmm: timeBeginPeriod (#pragma comment(lib, ...) is ignored by MinGW)
+target_link_libraries(${PROJECT_NAME} PRIVATE CppUtils ws2_32 winmm)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
