@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <thread>
@@ -49,6 +50,11 @@ PatchData Base_GOG_offsets = {
     .fileLoadEndAddr = 0x193DE5,         // 8B74243C8B0685C0740F
     .lobbyVersionFilterAddr1 = 0x105539, // 83BD4016000001754683BD5C160000108B8D581600007208
     .lobbyVersionFilterAddr2 = 0x1057BA, // BE010000003BC6754883BD5C160000108B8D5816000072088B8548160000EB06
+    .cameraNearFarAddr = 0x20AE10,       // 8B41148B54240489028B4118
+    .settingsGetterAddr = 0x76780,
+    .fogStartStoreAddr = 0x13CECA,       // D95E6CD9C0
+    .fogEndStoreAddr = 0x13CEDD,         // D95E70D84840
+    .terrainLodFactorAddr = 0x1406E6,    // C7463C0000803F
 };
 
 /* DNG Base game (11757) Gold Edition */
@@ -123,6 +129,59 @@ namespace Addon {
 /*###################################*/
 
 
+/*
+ * View distance patch
+ *
+ * The fog distance is tuned for the vanilla max zoom. Zoomed out further, the fog
+ * blocks the view, and everything that depends on it ends too early as well:
+ * the camera far plane and the terrain cell culling (fogEnd * x * 1.2).
+ *
+ * The camera distance is linear in the zoom level (zoom * 0.3 * base), so we scale
+ * fog start / end and the far plane by zoom / vanilla max zoom. The fog values are
+ * scaled at their source (see FogPatch), which also moves the terrain culling and
+ * the distance haze; the far plane is scaled in our GameCamera::GetNearFar.
+ */
+namespace ViewDistancePatch {
+    constexpr float VANILLA_MAX_ZOOM = 4.0f; // GameCamera ctor, [this+0x24]
+
+    float userScale = 1.0f;
+
+    using GetSettingsFn = BYTE* (__cdecl*)();
+    GetSettingsFn getSettings = nullptr;
+
+    float calcScale(float zoom) {
+        float scale = zoom / VANILLA_MAX_ZOOM;
+        if (!(scale > 1.0f)) // also catches NaN
+            scale = 1.0f;
+        return std::min(scale, 16.0f) * userScale;
+    }
+
+    // original: void __thiscall GameCamera::GetNearFar(float* pNear, float* pFar)
+    // __fastcall: this in ECX, EDX unused, callee pops the stack args (ret 8)
+    // called by the renderer every frame, so it also updates the fog scale
+    void __fastcall getNearFar(BYTE* camera, void* /*edx*/, float* pNear, float* pFar) {
+        const float zoom = *(float*)(camera + 0x20);
+        const float scale = calcScale(zoom);
+        FogPatch::fogScale = scale;
+
+        *pNear = *(float*)(camera + 0x14);
+        *pFar = *(float*)(camera + 0x18) * scale;
+
+        // original behaviour: far plane is doubled if this settings flag is set
+        if (getSettings()[0x130])
+            *pFar *= 2.0f;
+
+        static float lastScale = 0.0f;
+        if (scale != lastScale) {
+            lastScale = scale;
+            logger.debug() << "view distance scale: " << scale << " (zoom " << zoom
+                << ", far " << *pFar << ")" << std::endl;
+        }
+    }
+}
+
+
+
 
 
 MainPatch::MainPatch(PatchData& patchData, PatchSettings* settings) : patchData(patchData) {
@@ -177,6 +236,11 @@ int MainPatch::run() {
     }
     if (settings->gameSettings->bFileStorePatch) {
         patchFileStore();
+    }
+
+    // the patched code only runs once the renderer is up, which is much later
+    if (settings->cameraData->bAdaptiveFog) {
+        patchViewDistance();
     }
 
     auto time = waitGameInit();
@@ -409,6 +473,58 @@ void MainPatch::patchFileLoad() {
 void MainPatch::patchFileStore() {
     DWORD* fileloadFktEndAddr = calcAddress(patchData.fileLoadEndAddr);
     DecryptPatch::injectFileStore(fileloadFktEndAddr);
+}
+
+void MainPatch::patchViewDistance() {
+    if (patchData.cameraNearFarAddr == 0 || patchData.settingsGetterAddr == 0
+        || patchData.fogStartStoreAddr == 0 || patchData.fogEndStoreAddr == 0) {
+        logger.warn("adaptive fog is not available for this game version");
+        return;
+    }
+
+    BYTE* nearFar = (BYTE*)calcAddress(patchData.cameraNearFarAddr);
+
+    // make sure we are about to replace the function we expect
+    const BYTE expected[] = { 0x8B, 0x41, 0x14, 0x8B, 0x54, 0x24, 0x04, 0x89, 0x02, 0x8B, 0x41, 0x18 };
+    if (memcmp(nearFar, expected, sizeof(expected)) != 0) {
+        logger.error("adaptive fog: unexpected code at GameCamera::GetNearFar, skipping");
+        return;
+    }
+
+    ViewDistancePatch::userScale = std::clamp(settings->cameraData->fFogDistanceScale, 0.1f, 10.0f);
+    ViewDistancePatch::getSettings = (ViewDistancePatch::GetSettingsFn)calcAddress(patchData.settingsGetterAddr);
+
+    // fog first: without it a larger far plane alone would be pointless
+    if (!FogPatch::injectFogScale((BYTE*)calcAddress(patchData.fogStartStoreAddr),
+                                  (BYTE*)calcAddress(patchData.fogEndStoreAddr))) {
+        return;
+    }
+
+    // replace the whole function with a JMP to ours, written in a single call
+    BYTE jmp[5] = { 0xE9 };
+    DWORD rel = (DWORD)&ViewDistancePatch::getNearFar - (DWORD)nearFar - 5;
+    memcpy(jmp + 1, &rel, sizeof(rel));
+    writeBytes(nearFar, jmp, sizeof(jmp));
+
+    logger.info() << "adaptive fog installed (scale x" << ViewDistancePatch::userScale << ")" << std::endl;
+
+    // The terrain renderer additionally culls cells outside a radius of
+    // lodDistance * factor. The factor is a 1.0f immediate in the MapRenderer ctor
+    // and is only read on map load, so set it for the largest possible zoom.
+    if (patchData.terrainLodFactorAddr == 0)
+        return;
+
+    BYTE* lodTarget = (BYTE*)calcAddress(patchData.terrainLodFactorAddr);
+    const BYTE lodExpected[] = { 0xC7, 0x46, 0x3C, 0x00, 0x00, 0x80, 0x3F };
+    if (memcmp(lodTarget, lodExpected, sizeof(lodExpected)) != 0) {
+        logger.error("adaptive fog: unexpected code in MapRenderer ctor, skipping terrain radius");
+        return;
+    }
+
+    float maxZoom = std::max(9.0f, (float)settings->cameraData->customZoom);
+    float lodFactor = ViewDistancePatch::calcScale(maxZoom);
+    writeBytes(lodTarget + 3, &lodFactor, sizeof(lodFactor));
+    logger.debug() << "terrain radius factor: " << lodFactor << std::endl;
 }
 
 static int prepareMain(PatchSettings* settings) {

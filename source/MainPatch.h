@@ -24,6 +24,12 @@ struct PatchData {
     DWORD fileLoadEndAddr;
     DWORD lobbyVersionFilterAddr1;
     DWORD lobbyVersionFilterAddr2;
+    // view distance patch, 0 = unknown for this game version
+    DWORD cameraNearFarAddr;    // GameCamera::GetNearFar
+    DWORD settingsGetterAddr;   // returns the global settings object (used by GetNearFar)
+    DWORD fogStartStoreAddr;    // fog interpolation: fstp [esi+0x6C] (fog start)
+    DWORD fogEndStoreAddr;      // fog interpolation: fstp [esi+0x70] (fog end)
+    DWORD terrainLodFactorAddr; // MapRenderer ctor: mov [esi+0x3C], 1.0f (terrain cell culling radius factor)
 };
 
 DWORD WINAPI MainPatchThread(LPVOID param);
@@ -51,6 +57,7 @@ private:
 
     void patchFileLoad();
     void patchFileStore();
+    void patchViewDistance();
 
     void patchCamera();
     void patchZoomIncrement();

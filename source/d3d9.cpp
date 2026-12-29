@@ -23,7 +23,6 @@ Edit Values
 *************************/
 
 bool bFPSLimit, bForceWindowedMode;
-bool bDisableFog = false;
 float fFPSLimit;
 
 HRESULT f_IDirect3DDevice9::Present(CONST RECT *pSourceRect, CONST RECT *pDestRect, HWND hDestWindowOverride, CONST RGNDATA *pDirtyRegion)
@@ -348,10 +347,7 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
 
         logger.naked(path);
 
-        bDisableFog = cameraData->bDisableFog;
-        if (bDisableFog)
-            logger.info("Fog disabled");
-
+#if 0
         if (gameSettings->bVulkan || isWine()) {
             if (!gameSettings->bDebugMode)
                 SetEnvironmentVariableA("DXVK_LOG_LEVEL", "none");
@@ -360,6 +356,7 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
             logger.debug("Writing Vk config cache");
             gameSettings->writeDXconfig(cameraData->VkConfigPath);
         }
+#endif
 
         CreateThread(0, 0, MainPatchThread, settings, 0, 0);
 
@@ -663,11 +660,6 @@ HRESULT f_IDirect3DDevice9::SetClipStatus(CONST D3DCLIPSTATUS9 *pClipStatus)
 
 HRESULT f_IDirect3DDevice9::SetRenderState(D3DRENDERSTATETYPE State, DWORD Value)
 {
-    // the game toggles fixed-function fog via CGraphicDevice::EnableFog and
-    // several inline calls; all of them end up here, so we can simply veto it
-    if (bDisableFog && State == D3DRS_FOGENABLE)
-        Value = FALSE;
-
     return f_pD3DDevice->SetRenderState(State, Value);
 }
 

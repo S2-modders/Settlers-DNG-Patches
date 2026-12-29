@@ -43,7 +43,8 @@ CameraData::CameraData(CSimpleIniA& ini) {
 
     bWideView = ini.GetBoolValue("Camera", "WideViewMode", true);
     customZoom = ini.GetLongValue("Camera", "DebugZoomOverwrite", -1);
-    bDisableFog = ini.GetBoolValue("Camera", "disableFog", false);
+    bAdaptiveFog = ini.GetBoolValue("Camera", "AdaptiveFog", true);
+    fFogDistanceScale = (float)ini.GetDoubleValue("Camera", "FogDistanceScale", 1.0);
 }
 
 LobbySettings::LobbySettings(CSimpleIniA& ini) {
