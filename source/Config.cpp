@@ -57,6 +57,7 @@ LobbySettings::LobbySettings(CSimpleIniA& ini) {
     gamePort = defaultGamePort; // config option possible but IMO not needed
     apiPort = (unsigned int)ini.GetLongValue("Lobby", "ApiPort", 6801);
     bCreateBridge = ini.GetBoolValue("Lobby", "Bridge");
+    cdKey = std::string(ini.GetValue("Lobby", "CD-Key", ""));
 }
 
 

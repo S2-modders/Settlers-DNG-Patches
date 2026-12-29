@@ -8,6 +8,8 @@
 // this is here correctly, DO NOT TOUCH
 #include <httplib.h>
 
+#include <cctype>
+#include <cstring>
 #include <sstream>
 #include <string>
 
@@ -203,6 +205,153 @@ __attribute__((naked)) void jumperFunction() {
     );
 }
 
+
+/*
+ * CD key patch
+ *
+ * On login the game reads the CD key from HKLM\SOFTWARE\Ubisoft\Funatics\S2TNG "Key"
+ * and MatchMaker::Login / CreateAccount check it locally with CheckCDKey before anything
+ * is sent to the server. On a failed check the MatchMaker raises error 13 "!Unknown CD key".
+ * A fresh install has no key in the registry, so login always failed.
+ *
+ * We replace the CheckCDKey call in both functions: a valid registry key is kept as is,
+ * otherwise the key from the config is validated by the game and written into the MatchMaker.
+ * If that is missing or invalid too, the text of error 13 is replaced with a hint to the config.
+ */
+struct CdKeyOffsets {
+    DWORD checkCdKey;       // bool __cdecl CheckCDKey(const char* key, int product)
+    DWORD loginCall;        // MatchMaker::Login: call CheckCDKey
+    DWORD createAccountCall;// MatchMaker::CreateAccount: call CheckCDKey
+    DWORD stringAssign;     // std::string::assign(const char*, size_t), __thiscall
+    DWORD unknownKeyText;   // global std::string "!Unknown CD key", text of MatchMaker error 13
+};
+
+const CdKeyOffsets cdKeyOffsets_Base_GOG   = { 0x29D30, 0x14832, 0x14B02, 0x3850, 0x2B8C2C };
+const CdKeyOffsets cdKeyOffsets_Base_Gold  = { 0x29DA0, 0x14802, 0x14AD2, 0x3840, 0x2B38F4 };
+const CdKeyOffsets cdKeyOffsets_Addon_Gold = { 0x2A220, 0x14F42, 0x15212, 0x3860, 0x2C094C };
+
+const DWORD matchMakerCdKeyOffset = 0xF8; // std::string in NComm::MatchMaker
+
+const char* cdKeyMissingText = "No CD key found! Please put your CD key into d3d9.ini.";
+const char* cdKeyInvalidText = "The CD key in d3d9.ini is not valid!";
+
+namespace CdKeyPatch {
+    using CheckCdKeyFn = bool (__cdecl*)(const char* key, int product);
+    using StringAssignFn = void* (__attribute__((thiscall))*)(void* self, const char* str, size_t len);
+
+    CheckCdKeyFn gameCheckCdKey = nullptr;
+    StringAssignFn gameStringAssign = nullptr;
+    void* unknownKeyText = nullptr;
+    std::string configKey; // normalized
+
+    // The game wants the 16 key characters without dashes, but the key is usually
+    // written as "SE2-XXXX-XXXX-XXXX-XXXX": drop separators and the product prefix.
+    std::string normalizeKey(const std::string& key) {
+        std::string res;
+        for (char c : key) {
+            if (std::isalnum((unsigned char)c))
+                res += (char)std::toupper((unsigned char)c);
+        }
+        if (res.size() > 16)
+            res = res.substr(res.size() - 16);
+        return res;
+    }
+
+    void setErrorText(const char* text) {
+        gameStringAssign(unknownKeyText, text, strlen(text));
+    }
+}
+
+extern "C" {
+    bool __cdecl checkCdKey(const char* key, BYTE* matchMaker);
+}
+
+// replaces CheckCDKey(key, product) in MatchMaker::Login / CreateAccount
+bool checkCdKey(const char* key, BYTE* matchMaker) {
+    using namespace CdKeyPatch;
+
+    if (key && key[0] != '\0' && gameCheckCdKey(key, 0)) {
+        logger.debug("using the CD key from the registry");
+        return true;
+    }
+
+    if (configKey.empty()) {
+        logger.error("No CD key found! Put your CD key into d3d9.ini: [Lobby] CD-Key");
+        setErrorText(cdKeyMissingText);
+        return false;
+    }
+    if (!gameCheckCdKey(configKey.c_str(), 0)) {
+        logger.error("The CD key in d3d9.ini ([Lobby] CD-Key) is not valid!");
+        setErrorText(cdKeyInvalidText);
+        return false;
+    }
+
+    // the callers read the key from the MatchMaker again after the check
+    gameStringAssign(matchMaker + matchMakerCdKeyOffset, configKey.c_str(), configKey.size());
+    logger.info("using the CD key from the config");
+    return true;
+}
+
+// called instead of CheckCDKey, ESI is the MatchMaker in both callers
+__attribute__((naked)) void checkCdKeyJumper() {
+    asm(
+        ".intel_syntax noprefix\n"
+        "push esi\n"
+        "push dword ptr [esp + 8]\n" // key
+        "call _checkCdKey\n"
+        "add esp, 8\n"
+        "ret\n"
+        ".att_syntax prefix\n"
+    );
+}
+
+// expects "push ebx; push eax; call CheckCDKey; add esp, 8; test al, al"
+static bool isCdKeyCall(BYTE* call, DWORD checkCdKey) {
+    const BYTE before[] = { 0x53, 0x50 };
+    const BYTE after[] = { 0x83, 0xC4, 0x08, 0x84, 0xC0 };
+    DWORD target = (DWORD)call + 5 + *(int*)(call + 1);
+
+    return memcmp(call - sizeof(before), before, sizeof(before)) == 0 && call[0] == 0xE8
+        && target == checkCdKey && memcmp(call + 5, after, sizeof(after)) == 0;
+}
+
+// only the 4 byte call target changes
+static void redirectCdKeyCall(BYTE* call) {
+    DWORD rel = (DWORD)&checkCdKeyJumper - (DWORD)call - 5;
+    writeBytes(call + 1, &rel, sizeof(rel));
+}
+
+void LobbyPatch::patchCdKey() {
+    const CdKeyOffsets* offsets;
+    switch (settings->gameVersion) {
+    case V_BASE_GOG:   offsets = &cdKeyOffsets_Base_GOG; break;
+    case V_BASE_GOLD:  offsets = &cdKeyOffsets_Base_Gold; break;
+    case V_ADDON_GOLD: offsets = &cdKeyOffsets_Addon_Gold; break;
+    default:
+        logger.warn("CD key patch not available for this game version");
+        return;
+    }
+
+    CdKeyPatch::configKey = CdKeyPatch::normalizeKey(lobbySettings->cdKey);
+    CdKeyPatch::gameCheckCdKey = (CdKeyPatch::CheckCdKeyFn)calcAddress(offsets->checkCdKey);
+    CdKeyPatch::gameStringAssign = (CdKeyPatch::StringAssignFn)calcAddress(offsets->stringAssign);
+    CdKeyPatch::unknownKeyText = calcAddress(offsets->unknownKeyText);
+
+    DWORD checkCdKey = (DWORD)CdKeyPatch::gameCheckCdKey;
+    BYTE* loginCall = (BYTE*)calcAddress(offsets->loginCall);
+    BYTE* createAccountCall = (BYTE*)calcAddress(offsets->createAccountCall);
+    if (!isCdKeyCall(loginCall, checkCdKey) || !isCdKeyCall(createAccountCall, checkCdKey)) {
+        logger.error("CD key patch: unexpected code in MatchMaker, skipping");
+        return;
+    }
+    redirectCdKeyCall(loginCall);
+    redirectCdKeyCall(createAccountCall);
+
+    logger.info() << "CD key patch installed (config key: "
+        << (CdKeyPatch::configKey.empty() ? "not set" : "set") << ")" << std::endl;
+}
+
+
 LobbyPatch::LobbyPatch(PatchSettings* settings) {
     this->settings = settings;
     lobbySettings = this->settings->lobbySettings;
@@ -219,6 +368,7 @@ int LobbyPatch::run() {
     patchLobbyFilter();
 #endif
 
+    patchCdKey();
     hookCreateGameServerPayload();
     return 0;
 }

@@ -68,6 +68,7 @@ struct LobbySettings {
     unsigned int gamePort;
     ServerAddr serverAddr;
     unsigned int apiPort;
+    std::string cdKey;
 
     LobbySettings(CSimpleIniA& ini);
     void writeNetworkConfig(char* path);

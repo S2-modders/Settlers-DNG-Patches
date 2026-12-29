@@ -23,6 +23,7 @@ public:
     int run();
 private:
     void hookCreateGameServerPayload();
+    void patchCdKey();
     void setTincatDebugMode();
     void patchLobbyFilter();
 };
