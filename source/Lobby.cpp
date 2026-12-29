@@ -451,6 +451,97 @@ void LobbyPatch::patchVersionFilter() {
 }
 
 
+/*
+ * Server messages in the lobby chat
+ *
+ * The lobby server sends its own messages as chat with sender id 0 (user ids start at 1).
+ * The chat callback looks up the sender's name and, as there is no user 0, builds the line as
+ * "Unknown (0) : <text>". For sender 0 we now drop that prefix and show only the text.
+ */
+struct ServerChatOffsets {
+    DWORD unknownSender;    // OnChatMessage, sender not found: push ") : "; push edi (sender id); ...
+};
+
+const ServerChatOffsets serverChatOffsets_Base_GOG   = { 0xC8AF6 };
+const ServerChatOffsets serverChatOffsets_Base_Gold  = { 0xC8E56 };
+const ServerChatOffsets serverChatOffsets_Addon_Gold = { 0xD2C16 };
+
+// from unknownSender to the "push eax" that appends the second string to the line
+const DWORD serverChatAppendOffset = 0x1F;
+
+extern "C" {
+    DWORD serverChatSuffix;   // the game's ") : " string
+    DWORD serverChatReturn;   // unknownSender + 5
+    DWORD serverChatAppend;   // unknownSender + serverChatAppendOffset
+    char serverChatPrefix[] = "[SERVER] ";
+}
+
+// EDI: sender id, [esp+0x34]: the ostringstream for the line, the text is already pushed
+__attribute__((naked)) void serverChatJumper() {
+    asm(
+        ".intel_syntax noprefix\n"
+        "test edi, edi\n"
+        "jz serverChatJumper_server\n"
+        "push dword ptr [_serverChatSuffix]\n" // original instruction
+        "jmp dword ptr [_serverChatReturn]\n"
+        "serverChatJumper_server:\n"
+        "lea eax, [esp + 0x34]\n"              // EAX: the stream, as after "<< name"
+        "push offset _serverChatPrefix\n"      // instead of " : "
+        "jmp dword ptr [_serverChatAppend]\n"  // stream << prefix << text
+        ".att_syntax prefix\n"
+    );
+}
+
+// push imm32; push edi; lea eax, [esp+0x3c]; push imm32; push eax; call; add esp, 8; mov ecx, eax; call; push eax
+static bool isUnknownSender(const BYTE* code) {
+    const BYTE pattern[] = {
+        0x68, 0, 0, 0, 0, 0x57, 0x8D, 0x44, 0x24, 0x3C, 0x68, 0, 0, 0, 0, 0x50,
+        0xE8, 0, 0, 0, 0, 0x83, 0xC4, 0x08, 0x8B, 0xC8, 0xE8, 0, 0, 0, 0, 0x50,
+    };
+    const BYTE mask[] = {
+        1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+        1, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+    };
+    static_assert(sizeof(pattern) == serverChatAppendOffset + 1, "pattern must end at the append");
+
+    for (size_t i = 0; i < sizeof(pattern); i++) {
+        if (mask[i] && code[i] != pattern[i])
+            return false;
+    }
+    return true;
+}
+
+void LobbyPatch::patchServerChat() {
+    const ServerChatOffsets* offsets;
+    switch (settings->gameVersion) {
+    case V_BASE_GOG:   offsets = &serverChatOffsets_Base_GOG; break;
+    case V_BASE_GOLD:  offsets = &serverChatOffsets_Base_Gold; break;
+    case V_ADDON_GOLD: offsets = &serverChatOffsets_Addon_Gold; break;
+    default:
+        logger.warn("server chat patch not available for this game version");
+        return;
+    }
+
+    BYTE* unknownSender = (BYTE*)calcAddress(offsets->unknownSender);
+    if (!isUnknownSender(unknownSender)) {
+        logger.error("server chat patch: unexpected code in chat callback, skipping");
+        return;
+    }
+
+    serverChatSuffix = *(DWORD*)(unknownSender + 1);
+    serverChatReturn = (DWORD)unknownSender + 5;
+    serverChatAppend = (DWORD)unknownSender + serverChatAppendOffset;
+
+    // replaces the 5 byte "push ') : '"
+    BYTE jmp[5] = { 0xE9 };
+    DWORD rel = (DWORD)&serverChatJumper - (DWORD)unknownSender - 5;
+    memcpy(jmp + 1, &rel, sizeof(rel));
+    writeBytes(unknownSender, jmp, sizeof(jmp));
+
+    logger.info("server chat patch installed");
+}
+
+
 LobbyPatch::LobbyPatch(PatchSettings* settings) {
     this->settings = settings;
     lobbySettings = this->settings->lobbySettings;
@@ -467,6 +558,7 @@ int LobbyPatch::run() {
 
     patchCdKey();
     patchVersionFilter();
+    patchServerChat();
     hookCreateGameServerPayload();
     return 0;
 }

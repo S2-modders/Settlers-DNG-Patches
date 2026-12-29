@@ -26,4 +26,5 @@ private:
     void patchCdKey();
     void setTincatDebugMode();
     void patchVersionFilter();
+    void patchServerChat();
 };
