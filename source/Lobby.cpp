@@ -9,6 +9,7 @@
 #include <httplib.h>
 
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <string>
@@ -352,6 +353,104 @@ void LobbyPatch::patchCdKey() {
 }
 
 
+/*
+ * Lobby version filter
+ *
+ * A created game carries its version in the map name: "<map>\v<lang>_<patchlevel>", the
+ * patchlevel is a global in the exe (11757 base game, 11758 addon). The game list filter
+ * ("Show/hide all other versions", active by default) only shows games whose version equals
+ * a reference string in the filter panel, but the game never sets that string, it stays empty.
+ * As every game has a version, all of them ended up under "other versions", no matter what
+ * the lobby server sends.
+ *
+ * Both filter functions now compare against our own patchlevel instead of the empty string.
+ */
+struct VersionFilterOffsets {
+    DWORD patchLevel;       // int, the version the game writes into the games it creates
+    DWORD versionCompare1;  // game list filters: load the reference string (ptr to EAX, size to ECX)
+    DWORD versionCompare2;
+};
+
+const VersionFilterOffsets versionFilterOffsets_Base_GOG   = { 0x2B3AC0, 0x10553C, 0x1057C2 };
+const VersionFilterOffsets versionFilterOffsets_Base_Gold  = { 0x2B2E68, 0x10584C, 0x105AD2 };
+const VersionFilterOffsets versionFilterOffsets_Addon_Gold = { 0x2BFEA8, 0x11017C, 0x110402 };
+
+namespace VersionFilterPatch {
+    char gameVersion[16];
+
+    // cmp [ebp+cap], 0x10; mov ecx, [ebp+size]; jb +8; mov eax, [ebp+buf]; jmp +6; lea eax, [ebp+buf]
+    const BYTE pattern[] = {
+        0x83, 0xBD, 0x00, 0x00, 0x00, 0x00, 0x10,
+        0x8B, 0x8D, 0x00, 0x00, 0x00, 0x00,
+        0x72, 0x08,
+        0x8B, 0x85, 0x00, 0x00, 0x00, 0x00,
+        0xEB, 0x06,
+        0x8D, 0x85, 0x00, 0x00, 0x00, 0x00,
+    };
+    // the member offsets differ between base game and addon
+    const BYTE mask[] = {
+        1, 1, 0, 0, 1, 1, 1,
+        1, 1, 0, 0, 1, 1,
+        1, 1,
+        1, 1, 0, 0, 1, 1,
+        1, 1,
+        1, 1, 0, 0, 1, 1,
+    };
+
+    bool isVersionCompare(const BYTE* code) {
+        for (size_t i = 0; i < sizeof(pattern); i++) {
+            if (mask[i] && code[i] != pattern[i])
+                return false;
+        }
+        return true;
+    }
+
+    // mov ecx, strlen(gameVersion); mov eax, gameVersion; jmp to the end of the block
+    void redirect(BYTE* code) {
+        BYTE buf[sizeof(pattern)];
+        memset(buf, 0x90, sizeof(buf));
+
+        DWORD len = (DWORD)strlen(gameVersion);
+        DWORD str = (DWORD)gameVersion;
+        buf[0] = 0xB9;
+        memcpy(buf + 1, &len, sizeof(len));
+        buf[5] = 0xB8;
+        memcpy(buf + 6, &str, sizeof(str));
+        buf[10] = 0xEB;
+        buf[11] = (BYTE)(sizeof(buf) - 12);
+
+        writeBytes(code, buf, sizeof(buf));
+    }
+}
+
+void LobbyPatch::patchVersionFilter() {
+    const VersionFilterOffsets* offsets;
+    switch (settings->gameVersion) {
+    case V_BASE_GOG:   offsets = &versionFilterOffsets_Base_GOG; break;
+    case V_BASE_GOLD:  offsets = &versionFilterOffsets_Base_Gold; break;
+    case V_ADDON_GOLD: offsets = &versionFilterOffsets_Addon_Gold; break;
+    default:
+        logger.warn("lobby version filter patch not available for this game version");
+        return;
+    }
+
+    BYTE* compare1 = (BYTE*)calcAddress(offsets->versionCompare1);
+    BYTE* compare2 = (BYTE*)calcAddress(offsets->versionCompare2);
+    if (!VersionFilterPatch::isVersionCompare(compare1) || !VersionFilterPatch::isVersionCompare(compare2)) {
+        logger.error("lobby version filter: unexpected code in game list filter, skipping");
+        return;
+    }
+
+    int patchLevel = *(int*)calcAddress(offsets->patchLevel);
+    snprintf(VersionFilterPatch::gameVersion, sizeof(VersionFilterPatch::gameVersion), "%d", patchLevel);
+
+    VersionFilterPatch::redirect(compare1);
+    VersionFilterPatch::redirect(compare2);
+
+    logger.info() << "lobby version filter installed (version " << VersionFilterPatch::gameVersion << ")" << std::endl;
+}
+
+
 LobbyPatch::LobbyPatch(PatchSettings* settings) {
     this->settings = settings;
     lobbySettings = this->settings->lobbySettings;
@@ -364,11 +463,10 @@ int LobbyPatch::run() {
     if (settings->lobbySettings->bTincatDebug) {
         setTincatDebugMode();
     }
-
-    patchLobbyFilter();
 #endif
 
     patchCdKey();
+    patchVersionFilter();
     hookCreateGameServerPayload();
     return 0;
 }

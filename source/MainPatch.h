@@ -22,8 +22,6 @@ struct PatchData {
     DWORD zoomDecrAddr;
     DWORD fileLoadAddr;
     DWORD fileLoadEndAddr;
-    DWORD lobbyVersionFilterAddr1;
-    DWORD lobbyVersionFilterAddr2;
     // view distance patch, 0 = unknown for this game version
     DWORD cameraNearFarAddr;    // GameCamera::GetNearFar
     DWORD settingsGetterAddr;   // returns the global settings object (used by GetNearFar)
@@ -63,9 +61,6 @@ private:
 
     void patchCamera();
     void patchZoomIncrement();
-
-    // TODO: this should be in Lobby.h
-    void patchLobbyFilter();
 
     bool isZoomOverride();
     bool calcZoomValue();

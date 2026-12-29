@@ -47,8 +47,6 @@ PatchData Base_GOG_offsets = {
     .zoomDecrAddr = 0x20CFE4 + 0x2,
     .fileLoadAddr = 0x193C28,            // 5355568944242C8B442438
     .fileLoadEndAddr = 0x193DE5,         // 8B74243C8B0685C0740F
-    .lobbyVersionFilterAddr1 = 0x105539, // 83BD4016000001754683BD5C160000108B8D581600007208
-    .lobbyVersionFilterAddr2 = 0x1057BA, // BE010000003BC6754883BD5C160000108B8D5816000072088B8548160000EB06
     .cameraNearFarAddr = 0x20AE10,       // 8B41148B54240489028B4118
     .settingsGetterAddr = 0x76780,
     .fogStartStoreAddr = 0x13CECA,       // D95E6CD9C0
@@ -76,8 +74,6 @@ PatchData Base_Gold_offsets = {
     .zoomDecrAddr = 0x20CCB4 + 0x2,
     .fileLoadAddr = 0x193B78,
     .fileLoadEndAddr = 0x193D35,
-    .lobbyVersionFilterAddr1 = 0x105849,
-    .lobbyVersionFilterAddr2 = 0x105ACA,
     .cameraNearFarAddr = 0x20AAD0,
     .settingsGetterAddr = 0x76A10,
     .fogStartStoreAddr = 0x13CF2A,
@@ -105,8 +101,6 @@ PatchData Addon_Gold_offsets = {
     .zoomDecrAddr = 0x21829E + 0x2,
     .fileLoadAddr = 0x19D788,
     .fileLoadEndAddr = 0x19D945,
-    .lobbyVersionFilterAddr1 = 0x110179,
-    .lobbyVersionFilterAddr2 = 0x1103FA,
     .cameraNearFarAddr = 0x215F70,
     .settingsGetterAddr = 0x7C4E0,
     .fogStartStoreAddr = 0x149C8A,
@@ -256,8 +250,6 @@ int MainPatch::run() {
     auto time = waitGameInit();
     logger.info() << "Game init in " << time << "ms" << std::endl;
 
-    patchLobbyFilter();
-
     for (;; Sleep(1000)) {
         worldObj = (float*)tracePointer(&patchData.worldObject);
 
@@ -406,25 +398,6 @@ bool MainPatch::calcZoomValue() {
         return false;
 
     return true;
-}
-
-void MainPatch::patchLobbyFilter() {
-    if (patchData.lobbyVersionFilterAddr1 == 0)
-        return;
-
-    logger.debug("patching lobby version filter");
-
-#if 0
-    short jne = 0x1E75;
-    short* filter = (short*)calcAddress(patchData.lobbyVersionFilterAddr);
-    writeBytes(filter, &jne, 2);
-#else
-    char zero = 0x00;
-    char* filter1 = (char*)calcAddress(patchData.lobbyVersionFilterAddr1);
-    char* filter2 = (char*)calcAddress(patchData.lobbyVersionFilterAddr2);
-    writeBytes(filter1, &zero, 1);
-    writeBytes(filter2, &zero, 1);
-#endif
 }
 
 void MainPatch::doDebug() {
