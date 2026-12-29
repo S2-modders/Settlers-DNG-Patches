@@ -54,6 +54,8 @@ PatchData Base_GOG_offsets = {
     .fogStartStoreAddr = 0x13CECA,       // D95E6CD9C0
     .fogEndStoreAddr = 0x13CEDD,         // D95E70D84840
     .terrainLodFactorAddr = 0x1406E6,    // C7463C0000803F
+    .cameraZoomOffset = 0x20,
+    .settingsFarFlagOffset = 0x130,
 };
 
 /* DNG Base game (11757) Gold Edition */
@@ -76,6 +78,13 @@ PatchData Base_Gold_offsets = {
     .fileLoadEndAddr = 0x193D35,
     .lobbyVersionFilterAddr1 = 0x105849,
     .lobbyVersionFilterAddr2 = 0x105ACA,
+    .cameraNearFarAddr = 0x20AAD0,
+    .settingsGetterAddr = 0x76A10,
+    .fogStartStoreAddr = 0x13CF2A,
+    .fogEndStoreAddr = 0x13CF3D,
+    .terrainLodFactorAddr = 0x140726,
+    .cameraZoomOffset = 0x20,
+    .settingsFarFlagOffset = 0x130,
 };
 
 /* DNG Wikinger Addon (11758) Gold Edition */
@@ -96,8 +105,15 @@ PatchData Addon_Gold_offsets = {
     .zoomDecrAddr = 0x21829E + 0x2,
     .fileLoadAddr = 0x19D788,
     .fileLoadEndAddr = 0x19D945,
-    .lobbyVersionFilterAddr1 = 0,
-    .lobbyVersionFilterAddr2 = 0,
+    .lobbyVersionFilterAddr1 = 0x110179,
+    .lobbyVersionFilterAddr2 = 0x1103FA,
+    .cameraNearFarAddr = 0x215F70,
+    .settingsGetterAddr = 0x7C4E0,
+    .fogStartStoreAddr = 0x149C8A,
+    .fogEndStoreAddr = 0x149C9D,
+    .terrainLodFactorAddr = 0x14C546,
+    .cameraZoomOffset = 0x1C,         // addon GameCamera has one field less before the zoom
+    .settingsFarFlagOffset = 0x138,
 };
 
 #ifdef RETAIL_ADDON
@@ -147,6 +163,8 @@ namespace ViewDistancePatch {
 
     using GetSettingsFn = BYTE* (__cdecl*)();
     GetSettingsFn getSettings = nullptr;
+    DWORD zoomOffset = 0x20;     // per game version, set from PatchData
+    DWORD farFlagOffset = 0x130; // per game version, set from PatchData
 
     float calcScale(float zoom) {
         float scale = zoom / VANILLA_MAX_ZOOM;
@@ -159,7 +177,7 @@ namespace ViewDistancePatch {
     // __fastcall: this in ECX, EDX unused, callee pops the stack args (ret 8)
     // called by the renderer every frame, so it also updates the fog scale
     void __fastcall getNearFar(BYTE* camera, void* /*edx*/, float* pNear, float* pFar) {
-        const float zoom = *(float*)(camera + 0x20);
+        const float zoom = *(float*)(camera + zoomOffset);
         const float scale = calcScale(zoom);
         FogPatch::fogScale = scale;
 
@@ -167,7 +185,7 @@ namespace ViewDistancePatch {
         *pFar = *(float*)(camera + 0x18) * scale;
 
         // original behaviour: far plane is doubled if this settings flag is set
-        if (getSettings()[0x130])
+        if (getSettings()[farFlagOffset])
             *pFar *= 2.0f;
 
         static float lastScale = 0.0f;
@@ -469,7 +487,8 @@ void MainPatch::patchFileStore() {
 
 void MainPatch::patchViewDistance() {
     if (patchData.cameraNearFarAddr == 0 || patchData.settingsGetterAddr == 0
-        || patchData.fogStartStoreAddr == 0 || patchData.fogEndStoreAddr == 0) {
+        || patchData.fogStartStoreAddr == 0 || patchData.fogEndStoreAddr == 0
+        || patchData.cameraZoomOffset == 0 || patchData.settingsFarFlagOffset == 0) {
         logger.warn("adaptive fog is not available for this game version");
         return;
     }
@@ -485,6 +504,8 @@ void MainPatch::patchViewDistance() {
 
     ViewDistancePatch::userScale = std::clamp(settings->cameraData->fFogDistanceScale, 0.1f, 10.0f);
     ViewDistancePatch::getSettings = (ViewDistancePatch::GetSettingsFn)calcAddress(patchData.settingsGetterAddr);
+    ViewDistancePatch::zoomOffset = patchData.cameraZoomOffset;
+    ViewDistancePatch::farFlagOffset = patchData.settingsFarFlagOffset;
 
     // fog first: without it a larger far plane alone would be pointless
     if (!FogPatch::injectFogScale((BYTE*)calcAddress(patchData.fogStartStoreAddr),

@@ -30,6 +30,8 @@ struct PatchData {
     DWORD fogStartStoreAddr;    // fog interpolation: fstp [esi+0x6C] (fog start)
     DWORD fogEndStoreAddr;      // fog interpolation: fstp [esi+0x70] (fog end)
     DWORD terrainLodFactorAddr; // MapRenderer ctor: mov [esi+0x3C], 1.0f (terrain cell culling radius factor)
+    DWORD cameraZoomOffset;     // GameCamera: current zoom (read by our GetNearFar)
+    DWORD settingsFarFlagOffset;// settings: flag that doubles the far plane (read by our GetNearFar)
 };
 
 DWORD WINAPI MainPatchThread(LPVOID param);
