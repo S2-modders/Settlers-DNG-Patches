@@ -52,9 +52,8 @@ LobbySettings::LobbySettings(CSimpleIniA& ini) {
         .IP = std::string(ini.GetValue("Lobby", "ServerIP", "www.diesiedler2lobby.de")),
         .Port = (unsigned int)ini.GetLongValue("Lobby", "ServerPort", 8777)
     };
-    patchLevel = ini.GetLongValue("Lobby", "PatchLevel", 9212);
     bTincatDebug = ini.GetBoolValue("Lobby", "DebugMode");
-    gamePort = defaultGamePort; // config option possible but IMO not needed
+    gamePort = DEFAULT_GAMEPORT; // config option possible but IMO not needed
     apiPort = (unsigned int)ini.GetLongValue("Lobby", "ApiPort", 6801);
     bCreateBridge = ini.GetBoolValue("Lobby", "Bridge");
     cdKey = std::string(ini.GetValue("Lobby", "CD-Key", ""));
@@ -91,7 +90,8 @@ void LobbySettings::writeNetworkConfig(char* path) {
     std::stringstream ss;
     ss << serverAddr.IP << ":" << serverAddr.Port;
     ini.SetValue("Lobby", "url", ss.str().c_str());
-    ini.SetLongValue("Lobby", "patchlevel", (long)patchLevel);
+
+    ini.SetLongValue("Lobby", "patchlevel", (long)PATCHLEVEL);
 
     // set all the remaining default values
     ini.SetLongValue("Broadcast", "broadcastPort", 6582);

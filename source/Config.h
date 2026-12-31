@@ -11,8 +11,12 @@
 
 #include <SimpleIni.h>
 
-const int startupDelay = 4000; // in ms
-const int defaultGamePort = 5479;
+
+const int STARTUP_DELAY = 4000; // in ms
+const int DEFAULT_GAMEPORT = 5479;
+
+const int PATCHLEVEL = 11800;
+
 
 enum GameVersion {
     V_BASE_GOG, // base game GOG (11757)
@@ -64,7 +68,6 @@ struct LobbySettings {
     bool bTincatDebug;
     bool bCreateBridge;
     //bool bNetworkPatch;
-    unsigned int patchLevel;
     unsigned int gamePort;
     ServerAddr serverAddr;
     unsigned int apiPort;

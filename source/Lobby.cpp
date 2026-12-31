@@ -583,7 +583,7 @@ void LobbyPatch::hookCreateGameServerPayload() {
 
 
 int prepareLobby(PatchSettings* settings) {
-    Sleep(startupDelay+500);
+    Sleep(STARTUP_DELAY+500);
 
     while (settings->gameVersion == V_UNKNOWN) {
         logger.info("Version check retrying...");
