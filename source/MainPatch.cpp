@@ -15,6 +15,7 @@
 
 #include "MainPatch.h"
 #include "MainPatchASM.h"
+#include "GameEntry.h"
 
 namespace MainPatch_Logger {
     Logging::Logger logger("MAIN");
@@ -45,8 +46,6 @@ PatchData Base_GOG_offsets = {
     },
     .zoomIncrAddr = 0x20D00E + 0x2,
     .zoomDecrAddr = 0x20CFE4 + 0x2,
-    .fileLoadAddr = 0x193C28,            // 5355568944242C8B442438
-    .fileLoadEndAddr = 0x193DE5,         // 8B74243C8B0685C0740F
     .cameraNearFarAddr = 0x20AE10,       // 8B41148B54240489028B4118
     .settingsGetterAddr = 0x76780,
     .fogStartStoreAddr = 0x13CECA,       // D95E6CD9C0
@@ -72,8 +71,6 @@ PatchData Base_Gold_offsets = {
     },
     .zoomIncrAddr = 0x20CCDE + 0x2,
     .zoomDecrAddr = 0x20CCB4 + 0x2,
-    .fileLoadAddr = 0x193B78,
-    .fileLoadEndAddr = 0x193D35,
     .cameraNearFarAddr = 0x20AAD0,
     .settingsGetterAddr = 0x76A10,
     .fogStartStoreAddr = 0x13CF2A,
@@ -99,8 +96,6 @@ PatchData Addon_Gold_offsets = {
     },
     .zoomIncrAddr = 0x2182C8 + 0x2,
     .zoomDecrAddr = 0x21829E + 0x2,
-    .fileLoadAddr = 0x19D788,
-    .fileLoadEndAddr = 0x19D945,
     .cameraNearFarAddr = 0x215F70,
     .settingsGetterAddr = 0x7C4E0,
     .fogStartStoreAddr = 0x149C8A,
@@ -128,8 +123,6 @@ namespace Addon {
         },
         .zoomIncrAddr = 0x218568 + 0x2,
         .zoomDecrAddr = 0x21853E + 0x2,
-        .fileLoadAddr = 0,
-        .fileLoadEndAddr = 0,
         .lobbyVersionFilterAddr = 0,
     };
 }
@@ -235,13 +228,6 @@ int MainPatch::run() {
 
     logger.info("MainPatch started");
 
-    if (settings->gameSettings->bFileLoadPatch) {
-        patchFileLoad();
-    }
-    if (settings->gameSettings->bFileStorePatch) {
-        patchFileStore();
-    }
-
     // the patched code only runs once the renderer is up, which is much later
     if (settings->cameraData->bAdaptiveFog) {
         patchViewDistance();
@@ -291,6 +277,9 @@ void MainPatch::setCursor() {
 }
 
 void MainPatch::waitGameLoad() {
+    // the GOG exe is still being unpacked before that
+    GameEntry::wait();
+
     while (true) {
         DWORD wb = *calcAddress(patchData.worldObject.base_address);
         //std::cout << wb << std::endl;
@@ -436,26 +425,6 @@ void MainPatch::doDebug() {
 
 bool MainPatch::isZoomOverride() {
     return settings->cameraData->customZoom > 0;
-}
-
-void MainPatch::patchFileLoad() {
-    DWORD* fileloadFktAddr = calcAddress(patchData.fileLoadAddr);
-
-#if 0
-    int time = 0;
-    while (*fileloadFktAddr == 0) {
-        Sleep(1);
-        time += 1;
-    }
-    logger.info() << "Function might be loaded; took:" << time << "ms" << std::endl;
-#endif
-
-    DecryptPatch::injectFileLoad(fileloadFktAddr);
-}
-
-void MainPatch::patchFileStore() {
-    DWORD* fileloadFktEndAddr = calcAddress(patchData.fileLoadEndAddr);
-    DecryptPatch::injectFileStore(fileloadFktEndAddr);
 }
 
 void MainPatch::patchViewDistance() {

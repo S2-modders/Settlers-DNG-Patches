@@ -42,8 +42,7 @@ struct GameSettings {
     bool bVulkan;
     bool bDebugMode;
     bool bDebugWindow;
-    bool bFileLoadPatch;
-    bool bFileStorePatch;
+    bool bFileDecryptPatch;
     int fpsLimit;
     int MSAA;
     int Anisotropy;

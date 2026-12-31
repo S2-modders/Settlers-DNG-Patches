@@ -21,6 +21,8 @@ add_subdirectory(utilities)
 add_library(${PROJECT_NAME} SHARED
 	d3d9.cpp
 	Config.cpp
+	FileDecrypt.cpp
+	GameEntry.cpp
 	Lobby.cpp
 	MainPatch.cpp
 	MainPatchASM.cpp

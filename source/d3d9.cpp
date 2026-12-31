@@ -18,6 +18,8 @@
 #include "Config.h"
 #include "Lobby.h"
 #include "MainPatch.h"
+#include "GameEntry.h"
+#include "FileDecrypt.h"
 
 
 /*************************
@@ -415,6 +417,12 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
             << "Requested MSAA: " << iForceMSAA << "x | "
             << "Anisotropic filtering: " << iForceAnisotropy << "x" 
             << std::endl;
+
+        // patches that have to be in place before the game runs any of its code
+        GameEntry::install(settings, [](PatchSettings* s) {
+            if (s->gameSettings->bFileDecryptPatch)
+                FileDecryptPatch::install(s->gameVersion);
+        });
 
         CreateThread(0, 0, MainPatchThread, settings, 0, 0);
 

@@ -21,8 +21,7 @@ GameSettings::GameSettings(CSimpleIniA& ini) {
     bDebugMode = ini.GetBoolValue("Misc", "DebugMode");
     bDebugWindow = ini.GetBoolValue("Misc", "DebugWindow");
 
-    bFileLoadPatch = ini.GetBoolValue("Misc", "FileLoadPatch", true);
-    bFileStorePatch = ini.GetBoolValue("Misc", "FileStorePatch");
+    bFileDecryptPatch = ini.GetBoolValue("Misc", "FileDecryptPatch", true);
 }
 
 CameraData::CameraData(CSimpleIniA& ini) {

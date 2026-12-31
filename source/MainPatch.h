@@ -20,8 +20,6 @@ struct PatchData {
     memoryPTR currZoom;
     DWORD zoomIncrAddr;
     DWORD zoomDecrAddr;
-    DWORD fileLoadAddr;
-    DWORD fileLoadEndAddr;
     // view distance patch, 0 = unknown for this game version
     DWORD cameraNearFarAddr;    // GameCamera::GetNearFar
     DWORD settingsGetterAddr;   // returns the global settings object (used by GetNearFar)
@@ -55,8 +53,6 @@ private:
     void waitGameLoad();
     long long waitGameInit();
 
-    void patchFileLoad();
-    void patchFileStore();
     void patchViewDistance();
 
     void patchCamera();
