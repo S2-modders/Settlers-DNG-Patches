@@ -20,6 +20,7 @@
 #include "MainPatch.h"
 #include "GameEntry.h"
 #include "FileDecrypt.h"
+#include "VersionBanner.h"
 
 
 /*************************
@@ -422,6 +423,9 @@ extern "C" BOOL WINAPI DllMain(HMODULE hModule, DWORD fdwReason, LPVOID lpReserv
         GameEntry::install(settings, [](PatchSettings* s) {
             if (s->gameSettings->bFileDecryptPatch)
                 FileDecryptPatch::install(s->gameVersion);
+
+            if (s->lobbySettings->bEnabled)
+                VersionBanner::install(s->gameVersion);
         });
 
         CreateThread(0, 0, MainPatchThread, settings, 0, 0);

@@ -194,7 +194,9 @@ MainPatch::MainPatch(PatchData& patchData, PatchSettings* settings) : patchData(
 }
 
 void MainPatch::startupMessage() {
-    std::cout << "Community Patch by zocker_160 - Version: v" << version_maj << "." << version_min << "\n"
+    std::cout
+        << "Community Patch by zocker_160 - Version: v"
+        << VERSION_MAJ << "." << VERSION_MIN << "\n"
         << std::endl;
 }
 

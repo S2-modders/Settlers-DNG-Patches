@@ -15,6 +15,8 @@
 const int STARTUP_DELAY = 4000; // in ms
 const int DEFAULT_GAMEPORT = 5479;
 
+const int VERSION_MAJ = 3;
+const int VERSION_MIN = 0;
 const int PATCHLEVEL = 11800;
 
 

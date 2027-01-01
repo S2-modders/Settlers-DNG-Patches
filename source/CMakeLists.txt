@@ -26,6 +26,7 @@ add_library(${PROJECT_NAME} SHARED
 	Lobby.cpp
 	MainPatch.cpp
 	MainPatchASM.cpp
+	VersionBanner.cpp
 	d3d9.def
 )
 

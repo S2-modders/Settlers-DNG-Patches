@@ -10,9 +10,6 @@
 
 #include "Config.h"
 
-const int version_maj = 3;
-const int version_min = 0;
-
 
 struct PatchData {
     memoryPTR worldObject;
